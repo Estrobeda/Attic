@@ -82,6 +82,8 @@ enum UsageStatus: String {
     case rare = "Rarely used"
     case unused = "Unused"
     case never = "Never used"
+    /// Another installed package depends on it, so it isn't offered for removal on its own.
+    case dependency = "Needed by others"
 
     var color: Color {
         switch self {
@@ -90,6 +92,7 @@ enum UsageStatus: String {
         case .rare: return .orange
         case .unused: return .red
         case .never: return .purple
+        case .dependency: return .gray
         }
     }
 }
@@ -138,6 +141,7 @@ struct Item: Identifiable, Hashable {
     func status(threshold: Int, isRunning: Bool = false) -> UsageStatus? {
         if kind == .leftover { return nil }
         if isRunning { return .running }
+        if !neededBy.isEmpty { return .dependency }
         guard let days = daysSinceUse else { return .never }
         if days >= threshold { return .unused }
         if days >= 30 { return .rare }
