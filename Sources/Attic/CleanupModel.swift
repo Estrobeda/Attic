@@ -282,8 +282,11 @@ struct Remover {
             let result = Shell.run(first.executable, args)
             outcome.commandsRun.append(([first.tool] + args).joined(separator: " "))
             for item in group {
-                // Check the disk rather than trusting the exit code: some packages may have gone and some not.
-                if item.coreFiles.allSatisfy({ !FileInfo.exists($0.url) }) {
+                // Check the disk: with several packages in one command, some may have gone and some not.
+                // A single package whose command failed counts as not removed, even if some of its
+                // files went (Homebrew can drop its own records before an installer step fails).
+                let filesGone = item.coreFiles.allSatisfy { !FileInfo.exists($0.url) }
+                if filesGone && (result.ok || group.count > 1) {
                     gone.append(item)
                 } else {
                     let message = [result.error, result.output]
