@@ -148,7 +148,11 @@ struct SoftwareScanner {
             let installed = (f["installed"] as? [[String: Any]])?.last
             let version = installed?["version"] as? String ?? ""
             let asDependency = installed?["installed_as_dependency"] as? Bool ?? false
-            let keg = prefix.appendingPathComponent("Cellar").appendingPathComponent(name)
+            // A renamed formula keeps its old keg folder, e.g. sdl2-compat lives in Cellar/sdl2.
+            let cellar = prefix.appendingPathComponent("Cellar")
+            let kegNames = [name] + (f["oldnames"] as? [String] ?? []) + (f["aliases"] as? [String] ?? [])
+            let keg = kegNames.map { cellar.appendingPathComponent($0) }.first { FileInfo.exists($0) }
+                ?? cellar.appendingPathComponent(name)
 
             var programs: [URL] = []
             for versionDir in FileInfo.children(keg) {
