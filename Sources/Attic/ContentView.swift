@@ -62,7 +62,7 @@ struct ContentView: View {
             switch usageFilter {
             case .all: break
             case .unused: list = list.filter { $0.isCandidate(threshold: threshold) }
-            case .never: list = list.filter { $0.lastUsed == nil }
+            case .never: list = list.filter { $0.lastUsed == nil && $0.neededBy.isEmpty }
             }
         }
         return list.sorted(using: sortOrder)
@@ -272,7 +272,7 @@ struct SidebarView: View {
         switch f {
         case .all: return list
         case .unused: return list.filter { $0.isCandidate(threshold: threshold) }
-        case .never: return list.filter { $0.lastUsed == nil }
+        case .never: return list.filter { $0.lastUsed == nil && $0.neededBy.isEmpty }
         }
     }
 
