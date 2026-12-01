@@ -122,6 +122,36 @@ struct SoftwareScanner {
         var caskAppPaths: Set<String> = []
     }
 
+    /// Paths a cask's uninstall step deletes, and the receipts of installer packages it
+    /// removes with pkgutil, that exist on this Mac right now.
+    private func caskInstalledFiles(_ artifacts: [[String: Any]]) -> [URL] {
+        func strings(_ value: Any?) -> [String] {
+            if let s = value as? String { return [s] }
+            return value as? [String] ?? []
+        }
+        var urls: [URL] = []
+        var receiptPatterns: [String] = []
+        for artifact in artifacts {
+            for step in artifact["uninstall"] as? [[String: Any]] ?? [] {
+                for path in strings(step["delete"]) where !path.contains("*") {
+                    let u = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+                    if fm.fileExists(atPath: u.path) { urls.append(u) }
+                }
+                receiptPatterns += strings(step["pkgutil"])
+            }
+        }
+        guard !receiptPatterns.isEmpty else { return urls }
+        // pkgutil IDs in casks are regular expressions, e.g. "com.microsoft.21.jdk" or "com\\.foo\\..*".
+        let receipts = URL(fileURLWithPath: "/var/db/receipts")
+        let regexes = receiptPatterns.compactMap { try? NSRegularExpression(pattern: "^(?:\($0))$") }
+        for file in FileInfo.children(receipts) where file.pathExtension == "plist" {
+            let id = file.deletingPathExtension().lastPathComponent
+            let range = NSRange(id.startIndex..., in: id)
+            if regexes.contains(where: { $0.firstMatch(in: id, range: range) != nil }) { urls.append(file) }
+        }
+        return urls
+    }
+
     private func scanHomebrew() -> BrewResult {
         var result = BrewResult()
         guard let brew = Shell.which("brew") else { return result }
@@ -210,6 +240,14 @@ struct SoftwareScanner {
             let bundleID = appURLs.first.flatMap { Bundle(url: $0)?.bundleIdentifier }
             var files = appURLs.map { ItemFile(label: "App", url: $0, size: 0, isCore: true) }
             files.append(ItemFile(label: "Homebrew files", url: caskroom, size: 0, isCore: true))
+            // What the cask installed outside Homebrew's folder (e.g. a JDK from an installer
+            // package). Counted as part of the app itself, so Attic only calls it removed once
+            // these are really gone.
+            files += caskInstalledFiles(c["artifacts"] as? [[String: Any]] ?? [])
+                .filter { u in !files.contains { $0.url == u } }
+                .map { ItemFile(label: $0.pathExtension == "plist" && $0.path.hasPrefix("/var/db/receipts")
+                                    ? "Installer receipt" : "Installed by its package",
+                                url: $0, size: 0, isCore: true) }
             files += index.files(bundleID: bundleID, name: displayName)
 
             result.items.append(Item(
