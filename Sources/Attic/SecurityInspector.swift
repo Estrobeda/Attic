@@ -34,6 +34,8 @@ struct SecurityReport {
     /// What you've allowed or denied in Privacy & Security. nil = Attic can't read it
     /// (needs Full Disk Access).
     var granted: [Permission]?
+    /// Why `granted` is nil, for the details panel: what went wrong reading each database.
+    var privacyProblem: String?
     /// Gatekeeper's verdict, e.g. "Notarized Developer ID". Filled in separately because it's slower.
     var gatekeeper: String?
 }
@@ -77,7 +79,11 @@ enum SecurityInspector {
             }
         }
 
-        if let bundleID { report.granted = grantedPermissions(bundleID: bundleID) }
+        if let bundleID {
+            let (granted, problem) = grantedPermissions(bundleID: bundleID)
+            report.granted = granted
+            report.privacyProblem = problem
+        }
         return report
     }
 
@@ -113,15 +119,22 @@ enum SecurityInspector {
     // MARK: Privacy database
 
     /// Reads the user and system TCC databases. Both need Full Disk Access; without it this returns nil.
-    private static func grantedPermissions(bundleID: String) -> [SecurityReport.Permission]? {
+    private static func grantedPermissions(bundleID: String) -> ([SecurityReport.Permission]?, String?) {
         let paths = [
             FileInfo.home.appendingPathComponent("Library/Application Support/com.apple.TCC/TCC.db").path,
             "/Library/Application Support/com.apple.TCC/TCC.db",
         ]
         var result = Set<SecurityReport.Permission>()
         var readAny = false
+        var problems: [String] = []
         for path in paths {
-            guard let rows = readTCC(path: path, client: bundleID) else { continue }
+            let rows: [TCCRow]
+            switch readTCC(path: path, client: bundleID) {
+            case .success(let r): rows = r
+            case .failure(let problem):
+                problems.append("\((path as NSString).abbreviatingWithTildeInPath): \(problem.message)")
+                continue
+            }
             readAny = true
             for row in rows {
                 let known = categories[row.service]
@@ -136,8 +149,8 @@ enum SecurityInspector {
                     pane: known?.pane ?? "Privacy"))
             }
         }
-        guard readAny else { return nil }
-        return result.sorted { ($0.category, $0.detail ?? "") < ($1.category, $1.detail ?? "") }
+        guard readAny else { return (nil, problems.joined(separator: "\n")) }
+        return (result.sorted { ($0.category, $0.detail ?? "") < ($1.category, $1.detail ?? "") }, nil)
     }
 
     private static func appName(forBundleID id: String) -> String? {
@@ -151,31 +164,65 @@ enum SecurityInspector {
         let target: String?
     }
 
-    private static func readTCC(path: String, client: String) -> [TCCRow]? {
-        guard FileManager.default.isReadableFile(atPath: path) else { return nil }
+    struct TCCProblem: Error { let message: String }
+
+    /// Tries a normal read-only open first (sees the latest changes, which sit in the
+    /// write-ahead log), then "immutable" mode, which needs no access to the log files.
+    private static func readTCC(path: String, client: String) -> Result<[TCCRow], TCCProblem> {
+        guard FileManager.default.isReadableFile(atPath: path) else {
+            return .failure(TCCProblem(message: "not readable (Attic doesn't have Full Disk Access yet)"))
+        }
+        let immutableURI = "file:" + path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)! + "?immutable=1"
+        var problems: [String] = []
+        for (name, flags) in [(path, SQLITE_OPEN_READONLY), (immutableURI, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI)] {
+            switch queryTCC(name, flags: flags, client: client) {
+            case .success(let rows): return .success(rows)
+            case .failure(let p): problems.append(p.message)
+            }
+        }
+        return .failure(TCCProblem(message: problems.joined(separator: "; ")))
+    }
+
+    private static func queryTCC(_ name: String, flags: Int32, client: String) -> Result<[TCCRow], TCCProblem> {
         var db: OpaquePointer?
-        // immutable=1: open strictly read-only, never touching the database's journal files.
-        let uri = "file:" + path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)! + "?immutable=1"
-        guard sqlite3_open_v2(uri, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK else {
+        guard sqlite3_open_v2(name, &db, flags, nil) == SQLITE_OK else {
+            let message = db.map { String(cString: sqlite3_errmsg($0)) } ?? "can't open"
             sqlite3_close(db)
-            return nil
+            return .failure(TCCProblem(message: "open failed: \(message)"))
         }
         defer { sqlite3_close(db) }
+        // The newer query names the app an Automation permission controls. Fall back to the
+        // basic one if this macOS has a different table layout.
+        let queries = [
+            "SELECT service, auth_value, indirect_object_identifier FROM access WHERE client = ?",
+            "SELECT service, auth_value, NULL FROM access WHERE client = ?",
+        ]
         var stmt: OpaquePointer?
-        let sql = "SELECT service, auth_value, indirect_object_identifier FROM access WHERE client = ?"
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return nil }
+        var lastError = ""
+        for sql in queries {
+            if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK { break }
+            lastError = String(cString: sqlite3_errmsg(db))
+            stmt = nil
+        }
+        guard let stmt else { return .failure(TCCProblem(message: "query failed: \(lastError)")) }
         defer { sqlite3_finalize(stmt) }
         let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
         sqlite3_bind_text(stmt, 1, client, -1, transient)
         var rows: [TCCRow] = []
-        while sqlite3_step(stmt) == SQLITE_ROW {
-            guard let c = sqlite3_column_text(stmt, 0) else { continue }
-            let target = sqlite3_column_text(stmt, 2).map { String(cString: $0) }
-            // auth_value: 0 denied, 2 allowed, 3 limited
-            rows.append(TCCRow(service: String(cString: c), allowed: sqlite3_column_int(stmt, 1) >= 2,
-                               target: target == "UNUSED" ? nil : target))
+        var step = sqlite3_step(stmt)
+        while step == SQLITE_ROW {
+            if let c = sqlite3_column_text(stmt, 0) {
+                let target = sqlite3_column_text(stmt, 2).map { String(cString: $0) }
+                // auth_value: 0 denied, 2 allowed, 3 limited
+                rows.append(TCCRow(service: String(cString: c), allowed: sqlite3_column_int(stmt, 1) >= 2,
+                                   target: target == "UNUSED" ? nil : target))
+            }
+            step = sqlite3_step(stmt)
         }
-        return rows
+        if step != SQLITE_DONE {
+            return .failure(TCCProblem(message: "read failed: \(String(cString: sqlite3_errmsg(db)))"))
+        }
+        return .success(rows)
     }
 
     // MARK: Labels

@@ -242,9 +242,15 @@ struct SecuritySection: View {
             }
         } else {
             VStack(alignment: .leading, spacing: 6) {
-                Text("To show this app's Privacy & Security settings, Attic needs Full Disk Access (macOS keeps that list private).")
+                Text("To show this app's Privacy & Security settings, Attic needs Full Disk Access (macOS keeps that list private). After allowing it, quit and reopen Attic.")
                     .font(.caption).foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                if let problem = r.privacyProblem {
+                    Text(problem)
+                        .font(.caption2.monospaced()).foregroundColor(.secondary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Button("Open Full Disk Access settings") {
                     if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
                         NSWorkspace.shared.open(url)
