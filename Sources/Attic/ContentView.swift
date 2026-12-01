@@ -165,7 +165,7 @@ struct ContentView: View {
             }
         }
         let size = items.reduce(0) { $0 + $1.totalSize }
-        return "\(filter) · \(items.count) · \(Format.bytes(size))"
+        return "\(filter)  |  \(items.count)  |  \(Format.bytes(size))"
     }
 
     private func selectCandidates() {
@@ -258,7 +258,7 @@ struct SidebarView: View {
     private func filterRow(_ title: String, color: Color, items: [Item], isSelected: Bool,
                            action: @escaping () -> Void) -> some View {
         let size = items.reduce(Int64(0)) { $0 + $1.totalSize }
-        return SidebarRow(title: title, trailing: "\(items.count) · \(Format.bytes(size))",
+        return SidebarRow(title: title, trailing: "\(items.count)  |  \(Format.bytes(size))",
                           isSelected: isSelected, prominent: false) {
             Circle().fill(color).frame(width: 8, height: 8).frame(width: 18)
         } action: {
@@ -477,7 +477,7 @@ struct StatusBar: View {
             if selected.isEmpty {
                 Text("Click a row to see its files. ⌘-click to select several.")
             } else {
-                Text("\(selected.count) selected · \(Format.bytes(selected.reduce(0) { $0 + $1.totalSize }))")
+                Text("\(selected.count) selected  |  \(Format.bytes(selected.reduce(0) { $0 + $1.totalSize }))")
                     .monospacedDigit()
                 if selected.count > 1 {
                     Button(section == .leftovers ? "Move to Trash…" : "Uninstall…", role: .destructive, action: onRemove)
