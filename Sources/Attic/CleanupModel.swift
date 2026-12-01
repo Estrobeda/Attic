@@ -30,7 +30,7 @@ enum ScanPhase: Equatable {
 }
 
 /// Collects sizes measured on background threads until the window picks them up.
-final class SizeCollector {
+final class SizeCollector: @unchecked Sendable {  // guarded by `lock`
     private let lock = NSLock()
     private var pending: [String: [Int64]] = [:]
     private var doneCount = 0
@@ -79,10 +79,11 @@ final class CleanupModel: ObservableObject {
         guard !isScanning else { return }
         items = []
         phase = .discovering("Starting…")
+        let model = self   // lives as long as the app
         Task {
-            await Task.detached(priority: .userInitiated) { [weak self] in
+            await Task.detached(priority: .userInitiated) {
                 _ = await SoftwareScanner().discover { event in
-                    await MainActor.run { self?.apply(event) }
+                    await model.apply(event)
                 }
             }.value
             await measureSizes()
