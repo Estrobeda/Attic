@@ -243,8 +243,9 @@ struct SoftwareScanner {
             // What the cask installed outside Homebrew's folder (e.g. a JDK from an installer
             // package). Counted as part of the app itself, so Attic only calls it removed once
             // these are really gone.
+            let known = Set(files.map(\.url))
             files += caskInstalledFiles(c["artifacts"] as? [[String: Any]] ?? [])
-                .filter { u in !files.contains { $0.url == u } }
+                .filter { !known.contains($0) }
                 .map { ItemFile(label: $0.pathExtension == "plist" && $0.path.hasPrefix("/var/db/receipts")
                                     ? "Installer receipt" : "Installed by its package",
                                 url: $0, size: 0, isCore: true) }
