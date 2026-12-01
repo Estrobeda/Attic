@@ -52,14 +52,16 @@ struct LibraryIndex {
     }
 
     /// The settings, caches and data that belong to one app.
-    func files(bundleID: String?, name: String) -> [ItemFile] {
+    /// Matches by bundle ID (also "<id>.helper" and "<id>-ide" style variants) and by exact
+    /// names, ignoring case and spaces: the app's display name, CFBundleName and executable name.
+    func files(bundleID: String?, names: [String]) -> [ItemFile] {
         let id = bundleID?.lowercased()
         if let id, id.hasPrefix("com.apple.") { return [] }
-        let lname = name.lowercased()
+        let wanted = Set(names.map { $0.lowercased().replacingOccurrences(of: " ", with: "") }.filter { $0.count >= 3 })
         return entries.compactMap { e -> ItemFile? in
             var match = false
-            if let id, e.key == id || e.key.hasPrefix(id + ".") { match = true }
-            if !e.idOnly, lname.count >= 3, e.key == lname { match = true }
+            if let id, e.key == id || e.key.hasPrefix(id + ".") || e.key.hasPrefix(id + "-") { match = true }
+            if !e.idOnly, wanted.contains(e.key.replacingOccurrences(of: " ", with: "")) { match = true }
             guard match else { return nil }
             return ItemFile(label: e.label, url: e.url, size: 0, isCore: false)
         }

@@ -98,7 +98,7 @@ struct SoftwareScanner {
         }
 
         var files = [ItemFile(label: "App", url: url, size: 0, isCore: true)]
-        files += index.files(bundleID: bundleID, name: name)
+        files += index.files(bundleID: bundleID, names: Self.appNames(name, bundle))
 
         let usage = Self.appUsage(spotlight: FileInfo.spotlightLastUsed(url), files: files, bundleID: bundleID)
         return Item(
@@ -151,6 +151,19 @@ struct SoftwareScanner {
             if regexes.contains(where: { $0.firstMatch(in: id, range: range) != nil }) { urls.append(file) }
         }
         return urls
+    }
+
+    /// Names an app's folders may use: what Finder shows, CFBundleName and the executable's name
+    /// (Electron apps often use a lowercase product name, e.g. "blockbench").
+    static func appNames(_ displayName: String, _ bundle: Bundle?) -> [String] {
+        // Generic executable names that many apps share (VS Code's is "Electron") must never match.
+        let generic: Set<String> = ["electron", "app", "main", "launcher", "run", "start", "java", "python",
+                                    "node", "applet", "stub", "wrapper", "universal", "macos", "mac"]
+        let extra = [bundle?.object(forInfoDictionaryKey: "CFBundleName") as? String,
+                     bundle?.object(forInfoDictionaryKey: "CFBundleExecutable") as? String]
+            .compactMap { $0 }
+            .filter { !generic.contains($0.lowercased()) }
+        return [displayName] + extra
     }
 
     /// When an app was last used, from two sources. Spotlight's "last opened" date is wiped when an
@@ -302,7 +315,7 @@ struct SoftwareScanner {
                 .map { ItemFile(label: $0.pathExtension == "plist" && $0.path.hasPrefix("/var/db/receipts")
                                     ? "Installer receipt" : "Installed by its package",
                                 url: $0, size: 0, isCore: true) }
-            files += index.files(bundleID: bundleID, name: displayName)
+            files += index.files(bundleID: bundleID, names: Self.appNames(displayName, appURLs.first.flatMap { Bundle(url: $0) }))
 
             let usage = Self.appUsage(spotlight: FileInfo.latest(appURLs.map { FileInfo.spotlightLastUsed($0) }),
                                       files: files, bundleID: bundleID)

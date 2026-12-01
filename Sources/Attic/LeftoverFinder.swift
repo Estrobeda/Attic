@@ -105,6 +105,7 @@ struct LeftoverFinder {
                 return nil
             }
             if let last = parts.last, names.contains(String(last)) { return nil }
+            if RemovedApps.owns(key) { return (.ownerRemoved, "Belonged to an app you removed with Attic.") }
             if disposable { return (.safe, "\(e.label) of an app that isn't installed. Safe to delete.") }
             let vendor = parts[0...1].joined(separator: ".")
             if vendors.contains(vendor) {
@@ -123,6 +124,7 @@ struct LeftoverFinder {
         }
         if let alias = Self.cliAliases[key], Shell.which(alias) != nil { return nil }
         if Shell.which(key) != nil { return nil }
+        if RemovedApps.owns(key) { return (.ownerRemoved, "Belonged to an app you removed with Attic.") }
         if disposable { return (.safe, "\(e.label) of something that isn't installed. Safe to delete.") }
         return (.checkFirst, "Doesn't match any installed app or tool by name. Look inside before removing.")
     }

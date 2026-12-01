@@ -339,13 +339,18 @@ struct Remover {
             outcome.freed += item.coreFiles.reduce(0) { $0 + $1.size }
             guard !keepData else { continue }
             for file in item.dataFiles where FileInfo.exists(file.url) {
-                if case .success(let inTrash) = trash(file.url) {
+                switch trash(file.url) {
+                case .success(let inTrash):
                     if let inTrash { outcome.trashed.append((file.url, inTrash)) }
                     outcome.freed += file.size
+                case .failure(let error):
+                    let path = (file.url.path as NSString).abbreviatingWithTildeInPath
+                    outcome.failures.append((item.name, "Couldn't move \(path) to the Trash: \(error.localizedDescription)"))
                 }
             }
         }
         outcome.removed = gone
+        RemovedApps.remember(gone.filter { $0.kind == .app })
         return outcome
     }
 
@@ -364,6 +369,34 @@ struct Remover {
             let r = Shell.run("/usr/bin/osascript", ["-e", script])
             if r.ok && !FileInfo.exists(url) { return .success(nil) }
             return .failure(error)
+        }
+    }
+}
+
+/// Apps removed with Attic, so their leftovers can say so instead of "Check first".
+enum RemovedApps {
+    private static let key = "removedApps"
+
+    static var keys: Set<String> {
+        Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+    }
+
+    static func remember(_ items: [Item]) {
+        guard !items.isEmpty else { return }
+        var all = keys
+        for item in items {
+            if let id = item.bundleID?.lowercased() { all.insert(id) }
+            all.insert(item.name.lowercased().replacingOccurrences(of: " ", with: ""))
+        }
+        UserDefaults.standard.set(Array(all), forKey: key)
+    }
+
+    /// Whether a Library folder or file key belongs to an app removed with Attic.
+    static func owns(_ key: String) -> Bool {
+        let k = key.lowercased()
+        let compact = k.replacingOccurrences(of: " ", with: "")
+        return keys.contains { r in
+            r.count >= 3 && (compact == r || k == r || k.hasPrefix(r + ".") || k.hasPrefix(r + "-"))
         }
     }
 }
