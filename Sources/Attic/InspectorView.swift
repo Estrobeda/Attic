@@ -10,7 +10,23 @@ struct InspectorView: View {
     let onClose: () -> Void
 
     var body: some View {
-        ScrollView {
+        VStack(spacing: 0) {
+            // Header outside the scroll view, so the hide button is always in the same place.
+            HStack {
+                Text(items.count > 1 ? "\(items.count) selected" : "Details")
+                    .font(.headline)
+                Spacer()
+                Button(action: onClose) {
+                    Label("Hide", systemImage: "sidebar.trailing")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("Hide details (Esc)")
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 10)
+            Divider()
+            ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 if items.count == 1, let item = items.first {
                     detail(item)
@@ -24,15 +40,15 @@ struct InspectorView: View {
             }
             .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        // A toolbar button above the panel, as in Apple's own apps, so it's always clickable.
         .toolbar {
             ToolbarItem(placement: .automatic) {
                 Button(action: onClose) {
-                    Label("Close details", systemImage: "xmark")
+                    Label("Hide details", systemImage: "sidebar.trailing")
                 }
-                .help("Close details (Esc)")
+                .help("Hide details (Esc)")
             }
         }
     }
@@ -182,16 +198,6 @@ struct SecuritySection: View {
             Text("PRIVACY & SECURITY").font(.caption2.weight(.semibold)).foregroundColor(.secondary)
             if let r = report {
                 privacyList(r)
-
-                if !r.canAskFor.isEmpty {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Can ask you for").font(.caption.weight(.medium)).foregroundColor(.secondary)
-                        Text(r.canAskFor.joined(separator: ", "))
-                            .font(.caption).foregroundColor(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-
             } else {
                 ProgressView().controlSize(.small)
             }
