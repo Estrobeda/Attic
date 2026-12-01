@@ -6,7 +6,7 @@ on:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       # This repository uses SHA-256 commit IDs, which actions/checkout can't fetch yet,
       # so check out by hand.
