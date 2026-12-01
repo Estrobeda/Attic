@@ -12,18 +12,6 @@ struct InspectorView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                HStack {
-                    Spacer()
-                    Button(action: onClose) {
-                        Image(systemName: "xmark")
-                            .font(.caption.weight(.semibold))
-                            .frame(width: 22, height: 22)
-                            .background(Circle().fill(Color.primary.opacity(0.08)))
-                    }
-                    .buttonStyle(.plain)
-                    .help("Close (Esc)")
-                    .accessibilityLabel("Close details")
-                }
                 if items.count == 1, let item = items.first {
                     detail(item)
                     if let url = item.mainURL, url.pathExtension == "app" {
@@ -37,8 +25,16 @@ struct InspectorView: View {
             .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .defaultScrollAnchor(.top)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        // A toolbar button above the panel, as in Apple's own apps, so it's always clickable.
+        .toolbar {
+            ToolbarItem(placement: .automatic) {
+                Button(action: onClose) {
+                    Label("Close details", systemImage: "xmark")
+                }
+                .help("Close details (Esc)")
+            }
+        }
     }
 
     // MARK: One item
@@ -181,8 +177,6 @@ struct SecuritySection: View {
 
     @State private var report: SecurityReport?
 
-    @State private var showSignature = false
-
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("PRIVACY & SECURITY").font(.caption2.weight(.semibold)).foregroundColor(.secondary)
@@ -198,37 +192,13 @@ struct SecuritySection: View {
                     }
                 }
 
-                DisclosureGroup("Code signature and sandbox", isExpanded: $showSignature) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 6) {
-                            row("Signed by", r.signedBy, ok: r.isSigned)
-                            row("Gatekeeper", r.gatekeeper ?? "Checking…", ok: r.gatekeeper.map { !$0.hasPrefix("Rejected") })
-                            row("Sandbox", r.sandboxed ? "Yes" : "No", ok: r.sandboxed)
-                            row("Hardened runtime", r.hardenedRuntime ? "On" : "Off", ok: r.hardenedRuntime)
-                        }
-                        if !r.weakened.isEmpty {
-                            group("Protections switched off", r.weakened.map { ($0, Color.orange, "exclamationmark.triangle.fill") })
-                        }
-                        if r.sandboxed {
-                            group("Allowed by its sandbox", r.allowed.isEmpty
-                                  ? [("Nothing beyond its own container", Color.secondary, "circle")]
-                                  : r.allowed.map { ($0, Color.secondary, "checkmark") })
-                        }
-                    }
-                    .font(.callout)
-                    .padding(.top, 6)
-                }
-                .font(.callout)
             } else {
                 ProgressView().controlSize(.small)
             }
         }
         .task {
             let url = appURL, id = bundleID
-            var r = await Task.detached { SecurityInspector.report(for: url, bundleID: id) }.value
-            report = r
-            r.gatekeeper = await Task.detached { SecurityInspector.gatekeeper(for: url) }.value
-            report = r
+            report = await Task.detached { SecurityInspector.report(for: url, bundleID: id) }.value
         }
     }
 
@@ -282,34 +252,6 @@ struct SecuritySection: View {
                     }
                 }
                 .controlSize(.small)
-            }
-        }
-    }
-
-    private func row(_ label: String, _ value: String, ok: Bool?) -> some View {
-        GridRow(alignment: .firstTextBaseline) {
-            Text(label).foregroundColor(.secondary)
-            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                if let ok {
-                    Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                        .foregroundColor(ok ? .green : .orange)
-                        .font(.caption)
-                }
-                Text(value).fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private func group(_ title: String, _ lines: [(String, Color, String)]) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.callout.weight(.medium))
-            ForEach(lines.indices, id: \.self) { i in
-                Label {
-                    Text(lines[i].0).fixedSize(horizontal: false, vertical: true)
-                } icon: {
-                    Image(systemName: lines[i].2).foregroundColor(lines[i].1)
-                }
-                .font(.callout)
             }
         }
     }

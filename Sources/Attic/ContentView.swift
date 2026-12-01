@@ -197,12 +197,12 @@ struct SidebarView: View {
                     header("Show").padding(.top, 14)
                     if section == .leftovers {
                         ForEach(LeftoverFilter.allCases) { f in
-                            filterRow(f.rawValue, color: f.dotColor, count: count(leftover: f),
+                            filterRow(f.rawValue, color: f.dotColor, items: filtered(leftover: f),
                                       isSelected: leftoverFilter == f) { leftoverFilter = f }
                         }
                     } else {
                         ForEach(UsageFilter.allCases) { f in
-                            filterRow(f.rawValue, color: f.dotColor, count: count(usage: f),
+                            filterRow(f.rawValue, color: f.dotColor, items: filtered(usage: f),
                                       isSelected: usageFilter == f) { usageFilter = f }
                         }
                         HStack(spacing: 6) {
@@ -225,7 +225,7 @@ struct SidebarView: View {
                 .padding(.horizontal, 10)
                 .padding(.top, 8)
             Spacer(minLength: 12)
-            DiskCard().padding(12)
+            DiskCard(threshold: threshold).padding(12)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
@@ -238,9 +238,11 @@ struct SidebarView: View {
             .padding(.bottom, 4)
     }
 
-    private func filterRow(_ title: String, color: Color, count: Int, isSelected: Bool,
+    private func filterRow(_ title: String, color: Color, items: [Item], isSelected: Bool,
                            action: @escaping () -> Void) -> some View {
-        SidebarRow(title: title, trailing: "\(count)", isSelected: isSelected, prominent: false) {
+        let size = items.reduce(Int64(0)) { $0 + $1.totalSize }
+        return SidebarRow(title: title, trailing: "\(items.count) · \(Format.bytes(size))",
+                          isSelected: isSelected, prominent: false) {
             Circle().fill(color).frame(width: 8, height: 8).frame(width: 18)
         } action: {
             action()
@@ -253,19 +255,19 @@ struct SidebarView: View {
         items(s).reduce(0) { $0 + $1.totalSize }
     }
 
-    private func count(usage f: UsageFilter) -> Int {
+    private func filtered(usage f: UsageFilter) -> [Item] {
         let list = items(section)
         switch f {
-        case .all: return list.count
-        case .unused: return list.filter { $0.isCandidate(threshold: threshold) }.count
-        case .never: return list.filter { $0.lastUsed == nil }.count
+        case .all: return list
+        case .unused: return list.filter { $0.isCandidate(threshold: threshold) }
+        case .never: return list.filter { $0.lastUsed == nil }
         }
     }
 
-    private func count(leftover f: LeftoverFilter) -> Int {
+    private func filtered(leftover f: LeftoverFilter) -> [Item] {
         let list = items(.leftovers)
-        guard let c = f.confidence else { return list.count }
-        return list.filter { $0.confidence == c }.count
+        guard let c = f.confidence else { return list }
+        return list.filter { $0.confidence == c }
     }
 }
 
@@ -305,6 +307,7 @@ struct SidebarRow<Icon: View>: View {
 
 struct DiskCard: View {
     @EnvironmentObject private var model: CleanupModel
+    let threshold: Int
 
     var body: some View {
         let volume = FileInfo.startupVolume()
@@ -334,15 +337,22 @@ struct DiskCard: View {
                 .frame(height: 8)
             }
             Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 3) {
-                GridRow {
-                    legend(.accentColor, "Apps")
-                    legend(.green, "Tools")
-                }
-                GridRow {
-                    legend(.orange, "Leftovers")
-                    legend(.secondary.opacity(0.5), "Other")
+                legendRow(.accentColor, "Apps", apps)
+                legendRow(.green, "Tools", cli)
+                legendRow(.orange, "Leftovers", left)
+                if let volume {
+                    legendRow(.secondary.opacity(0.5), "Other",
+                              max(0, volume.total - volume.available - apps - cli - left))
                 }
             }
+            let unused = model.items.filter { $0.kind != .leftover && $0.isCandidate(threshold: threshold) }
+            HStack {
+                Text("Unused apps and tools").foregroundColor(.secondary)
+                Spacer()
+                Text(Format.bytes(unused.reduce(0) { $0 + $1.totalSize })).bold().monospacedDigit()
+            }
+            .font(.caption)
+            .help("Not opened in \(Format.period(threshold)) or more")
             if let last = model.lastScan, !model.isScanning {
                 Text("Scanned \(last.formatted(date: .omitted, time: .shortened))")
                     .font(.caption2)
@@ -357,10 +367,11 @@ struct DiskCard: View {
         model.items.filter { $0.kind == kind }.reduce(0) { $0 + $1.totalSize }
     }
 
-    private func legend(_ color: Color, _ text: String) -> some View {
-        HStack(spacing: 6) {
+    private func legendRow(_ color: Color, _ text: String, _ bytes: Int64) -> some View {
+        GridRow {
             RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 8, height: 8)
-            Text(text)
+            Text(text).frame(maxWidth: .infinity, alignment: .leading)
+            Text(Format.bytes(bytes)).monospacedDigit().gridColumnAlignment(.trailing)
         }
         .font(.caption2)
         .foregroundColor(.secondary)
@@ -385,6 +396,8 @@ struct SummaryStrip: View {
                 Text(Format.bytes(size)).font(.system(size: 22, weight: .bold)).monospacedDigit()
                 Text(section == .leftovers ? "in leftovers" : "could be freed").foregroundColor(.secondary)
             }
+            .lineLimit(1)
+            .fixedSize()
             Text(explanation(candidates: candidates.count))
                 .font(.callout)
                 .foregroundColor(.secondary)
