@@ -8,6 +8,11 @@ let package = Package(
         .executableTarget(
             name: "Attic",
             path: "Sources/Attic"
+        ),
+        // Password prompt that sudo runs when Homebrew needs administrator rights.
+        .executableTarget(
+            name: "AtticAskpass",
+            path: "Sources/AtticAskpass"
         )
     ]
 )

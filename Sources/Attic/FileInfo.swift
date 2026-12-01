@@ -140,6 +140,10 @@ enum Shell {
         env["HOMEBREW_NO_ENV_HINTS"] = "1"
         env["HOMEBREW_NO_INSTALL_CLEANUP"] = "1"
         env["NONINTERACTIVE"] = "1"
+        // With no terminal, sudo asks for the password through this helper (a dialog) instead of failing.
+        if let askpass = Bundle.main.path(forAuxiliaryExecutable: "attic-askpass") {
+            env["SUDO_ASKPASS"] = askpass
+        }
         return env
     }
 

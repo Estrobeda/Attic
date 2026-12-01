@@ -4,12 +4,14 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 swift build -c release
-BIN="$(swift build -c release --show-bin-path)/Attic"
+BINDIR="$(swift build -c release --show-bin-path)"
+BIN="$BINDIR/Attic"
 
 APP="build/Attic.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Attic"
+cp "$BINDIR/AtticAskpass" "$APP/Contents/MacOS/attic-askpass"
 cp Info.plist "$APP/Contents/Info.plist"
 # Ad-hoc signature so macOS will run it on this Mac.
 codesign --force --sign - "$APP"
