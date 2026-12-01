@@ -1,13 +1,24 @@
 import Foundation
 import Security
 import SQLite3
+import AppKit
 
 /// What an app is allowed to do, read from its code signature, its Info.plist and macOS's
 /// privacy database (TCC). Read-only.
 struct SecurityReport {
+    /// One switch in System Settings › Privacy & Security.
     struct Permission: Hashable {
-        let name: String
+        /// The category as System Settings names it, e.g. "Camera" or "Files & Folders".
+        let category: String
+        /// Extra detail within the category, e.g. "Downloads folder" or the app it automates.
+        let detail: String?
         let allowed: Bool
+        /// Anchor of the matching pane, for x-apple.systempreferences:com.apple.preference.security?<anchor>
+        let pane: String
+
+        var settingsURL: URL? {
+            URL(string: "x-apple.systempreferences:com.apple.preference.security?" + pane)
+        }
     }
 
     var signedBy: String
@@ -107,22 +118,40 @@ enum SecurityInspector {
             FileInfo.home.appendingPathComponent("Library/Application Support/com.apple.TCC/TCC.db").path,
             "/Library/Application Support/com.apple.TCC/TCC.db",
         ]
-        var result: [String: Bool] = [:]
+        var result = Set<SecurityReport.Permission>()
         var readAny = false
         for path in paths {
             guard let rows = readTCC(path: path, client: bundleID) else { continue }
             readAny = true
-            for (service, allowed) in rows {
-                let name = serviceNames[service] ?? service.replacingOccurrences(of: "kTCCService", with: "")
-                result[name] = (result[name] ?? false) || allowed
+            for row in rows {
+                let known = categories[row.service]
+                var detail = known?.detail
+                if row.service == "kTCCServiceAppleEvents", let target = row.target {
+                    detail = appName(forBundleID: target) ?? target
+                }
+                result.insert(SecurityReport.Permission(
+                    category: known?.category ?? row.service.replacingOccurrences(of: "kTCCService", with: ""),
+                    detail: detail,
+                    allowed: row.allowed,
+                    pane: known?.pane ?? "Privacy"))
             }
         }
         guard readAny else { return nil }
-        return result.map { SecurityReport.Permission(name: $0.key, allowed: $0.value) }
-            .sorted { $0.name < $1.name }
+        return result.sorted { ($0.category, $0.detail ?? "") < ($1.category, $1.detail ?? "") }
     }
 
-    private static func readTCC(path: String, client: String) -> [(String, Bool)]? {
+    private static func appName(forBundleID id: String) -> String? {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { return nil }
+        return FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+    }
+
+    private struct TCCRow {
+        let service: String
+        let allowed: Bool
+        let target: String?
+    }
+
+    private static func readTCC(path: String, client: String) -> [TCCRow]? {
         guard FileManager.default.isReadableFile(atPath: path) else { return nil }
         var db: OpaquePointer?
         // immutable=1: open strictly read-only, never touching the database's journal files.
@@ -133,16 +162,18 @@ enum SecurityInspector {
         }
         defer { sqlite3_close(db) }
         var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, "SELECT service, auth_value FROM access WHERE client = ?", -1, &stmt, nil)
-                == SQLITE_OK else { return nil }
+        let sql = "SELECT service, auth_value, indirect_object_identifier FROM access WHERE client = ?"
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return nil }
         defer { sqlite3_finalize(stmt) }
         let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
         sqlite3_bind_text(stmt, 1, client, -1, transient)
-        var rows: [(String, Bool)] = []
+        var rows: [TCCRow] = []
         while sqlite3_step(stmt) == SQLITE_ROW {
             guard let c = sqlite3_column_text(stmt, 0) else { continue }
+            let target = sqlite3_column_text(stmt, 2).map { String(cString: $0) }
             // auth_value: 0 denied, 2 allowed, 3 limited
-            rows.append((String(cString: c), sqlite3_column_int(stmt, 1) >= 2))
+            rows.append(TCCRow(service: String(cString: c), allowed: sqlite3_column_int(stmt, 1) >= 2,
+                               target: target == "UNUSED" ? nil : target))
         }
         return rows
     }
@@ -212,31 +243,36 @@ enum SecurityInspector {
         ("NSMotionUsageDescription", "Motion sensors"),
     ]
 
-    static let serviceNames: [String: String] = [
-        "kTCCServiceCamera": "Camera",
-        "kTCCServiceMicrophone": "Microphone",
-        "kTCCServiceScreenCapture": "Screen recording",
-        "kTCCServiceAccessibility": "Accessibility (control your Mac)",
-        "kTCCServiceSystemPolicyAllFiles": "Full Disk Access",
-        "kTCCServiceListenEvent": "Input monitoring",
-        "kTCCServicePostEvent": "Send keystrokes",
-        "kTCCServiceAppleEvents": "Automation",
-        "kTCCServiceSystemPolicyDesktopFolder": "Desktop folder",
-        "kTCCServiceSystemPolicyDocumentsFolder": "Documents folder",
-        "kTCCServiceSystemPolicyDownloadsFolder": "Downloads folder",
-        "kTCCServiceSystemPolicyRemovableVolumes": "Removable drives",
-        "kTCCServiceSystemPolicyNetworkVolumes": "Network drives",
-        "kTCCServiceSystemPolicyAppBundles": "App management",
-        "kTCCServiceSystemPolicyAppData": "Other apps' data",
-        "kTCCServicePhotos": "Photos",
-        "kTCCServiceAddressBook": "Contacts",
-        "kTCCServiceCalendar": "Calendars",
-        "kTCCServiceReminders": "Reminders",
-        "kTCCServiceBluetoothAlways": "Bluetooth",
-        "kTCCServiceSpeechRecognition": "Speech recognition",
-        "kTCCServiceMediaLibrary": "Media library",
-        "kTCCServiceDeveloperTool": "Developer tool",
-        "kTCCServiceFileProviderDomain": "File provider",
-        "kTCCServiceLocation": "Location",
+    /// TCC service → how System Settings › Privacy & Security shows it.
+    static let categories: [String: (category: String, detail: String?, pane: String)] = [
+        "kTCCServiceCamera": ("Camera", nil, "Privacy_Camera"),
+        "kTCCServiceMicrophone": ("Microphone", nil, "Privacy_Microphone"),
+        "kTCCServiceScreenCapture": ("Screen & System Audio Recording", nil, "Privacy_ScreenCapture"),
+        "kTCCServiceAudioCapture": ("Screen & System Audio Recording", "System audio", "Privacy_ScreenCapture"),
+        "kTCCServiceAccessibility": ("Accessibility", nil, "Privacy_Accessibility"),
+        "kTCCServiceSystemPolicyAllFiles": ("Full Disk Access", nil, "Privacy_AllFiles"),
+        "kTCCServiceListenEvent": ("Input Monitoring", nil, "Privacy_ListenEvent"),
+        "kTCCServicePostEvent": ("Accessibility", "Send keystrokes", "Privacy_Accessibility"),
+        "kTCCServiceAppleEvents": ("Automation", nil, "Privacy_Automation"),
+        "kTCCServiceSystemPolicyDesktopFolder": ("Files & Folders", "Desktop folder", "Privacy_FilesAndFolders"),
+        "kTCCServiceSystemPolicyDocumentsFolder": ("Files & Folders", "Documents folder", "Privacy_FilesAndFolders"),
+        "kTCCServiceSystemPolicyDownloadsFolder": ("Files & Folders", "Downloads folder", "Privacy_FilesAndFolders"),
+        "kTCCServiceSystemPolicyRemovableVolumes": ("Files & Folders", "Removable volumes", "Privacy_FilesAndFolders"),
+        "kTCCServiceSystemPolicyNetworkVolumes": ("Files & Folders", "Network volumes", "Privacy_FilesAndFolders"),
+        "kTCCServiceFileProviderDomain": ("Files & Folders", "File provider", "Privacy_FilesAndFolders"),
+        "kTCCServiceSystemPolicyAppBundles": ("App Management", nil, "Privacy_AppBundles"),
+        "kTCCServiceSystemPolicyAppData": ("App Management", "Other apps' data", "Privacy_AppBundles"),
+        "kTCCServiceDeveloperTool": ("Developer Tools", nil, "Privacy_DevTools"),
+        "kTCCServicePhotos": ("Photos", nil, "Privacy_Photos"),
+        "kTCCServiceAddressBook": ("Contacts", nil, "Privacy_Contacts"),
+        "kTCCServiceCalendar": ("Calendars", nil, "Privacy_Calendars"),
+        "kTCCServiceReminders": ("Reminders", nil, "Privacy_Reminders"),
+        "kTCCServiceBluetoothAlways": ("Bluetooth", nil, "Privacy_Bluetooth"),
+        "kTCCServiceSpeechRecognition": ("Speech Recognition", nil, "Privacy_SpeechRecognition"),
+        "kTCCServiceMediaLibrary": ("Media & Apple Music", nil, "Privacy_Media"),
+        "kTCCServiceWillow": ("Home", nil, "Privacy_HomeKit"),
+        "kTCCServiceFocusStatus": ("Focus", nil, "Privacy_Focus"),
+        "kTCCServiceMotion": ("Motion & Fitness", nil, "Privacy_Motion"),
+        "kTCCServiceRemoteDesktop": ("Remote Desktop", nil, "Privacy_RemoteDesktop"),
     ]
 }

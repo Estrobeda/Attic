@@ -181,49 +181,44 @@ struct SecuritySection: View {
 
     @State private var report: SecurityReport?
 
+    @State private var showSignature = false
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("SECURITY AND PERMISSIONS").font(.caption2.weight(.semibold)).foregroundColor(.secondary)
+            Text("PRIVACY & SECURITY").font(.caption2.weight(.semibold)).foregroundColor(.secondary)
             if let r = report {
-                Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 6) {
-                    row("Signed by", r.signedBy, ok: r.isSigned)
-                    row("Gatekeeper", r.gatekeeper ?? "Checking…", ok: r.gatekeeper.map { !$0.hasPrefix("Rejected") })
-                    row("Sandbox", r.sandboxed ? "Yes, limited to what's listed below" : "No, can reach anything your account can",
-                        ok: r.sandboxed)
-                    row("Hardened runtime", r.hardenedRuntime ? "On" : "Off", ok: r.hardenedRuntime)
-                }
-                .font(.callout)
+                privacyList(r)
 
-                if !r.weakened.isEmpty {
-                    group("Protections switched off", r.weakened.map { ($0, Color.orange, "exclamationmark.triangle.fill") })
-                }
-                if r.sandboxed {
-                    group("Allowed by its sandbox", r.allowed.isEmpty
-                          ? [("Nothing beyond its own container", Color.secondary, "circle")]
-                          : r.allowed.map { ($0, Color.secondary, "checkmark") })
-                }
                 if !r.canAskFor.isEmpty {
-                    group("Can ask you for", r.canAskFor.map { ($0, Color.secondary, "questionmark.circle") })
-                }
-                if let granted = r.granted {
-                    group("You've allowed in Privacy & Security", granted.isEmpty
-                          ? [("Nothing", Color.secondary, "circle")]
-                          : granted.map { ($0.name + ($0.allowed ? "" : " (denied)"),
-                                           $0.allowed ? Color.green : Color.secondary,
-                                           $0.allowed ? "checkmark.circle.fill" : "xmark.circle") })
-                } else {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("To show what you've allowed this app in Privacy & Security, Attic needs Full Disk Access.")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Can ask you for").font(.caption.weight(.medium)).foregroundColor(.secondary)
+                        Text(r.canAskFor.joined(separator: ", "))
                             .font(.caption).foregroundColor(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
-                        Button("Open Full Disk Access settings") {
-                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
-                                NSWorkspace.shared.open(url)
-                            }
-                        }
-                        .controlSize(.small)
                     }
                 }
+
+                DisclosureGroup("Code signature and sandbox", isExpanded: $showSignature) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 6) {
+                            row("Signed by", r.signedBy, ok: r.isSigned)
+                            row("Gatekeeper", r.gatekeeper ?? "Checking…", ok: r.gatekeeper.map { !$0.hasPrefix("Rejected") })
+                            row("Sandbox", r.sandboxed ? "Yes" : "No", ok: r.sandboxed)
+                            row("Hardened runtime", r.hardenedRuntime ? "On" : "Off", ok: r.hardenedRuntime)
+                        }
+                        if !r.weakened.isEmpty {
+                            group("Protections switched off", r.weakened.map { ($0, Color.orange, "exclamationmark.triangle.fill") })
+                        }
+                        if r.sandboxed {
+                            group("Allowed by its sandbox", r.allowed.isEmpty
+                                  ? [("Nothing beyond its own container", Color.secondary, "circle")]
+                                  : r.allowed.map { ($0, Color.secondary, "checkmark") })
+                        }
+                    }
+                    .font(.callout)
+                    .padding(.top, 6)
+                }
+                .font(.callout)
             } else {
                 ProgressView().controlSize(.small)
             }
@@ -234,6 +229,60 @@ struct SecuritySection: View {
             report = r
             r.gatekeeper = await Task.detached { SecurityInspector.gatekeeper(for: url) }.value
             report = r
+        }
+    }
+
+    @ViewBuilder
+    private func privacyList(_ r: SecurityReport) -> some View {
+        if let granted = r.granted {
+            if granted.isEmpty {
+                Text("Not listed in any Privacy & Security category.")
+                    .font(.callout).foregroundColor(.secondary)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(granted.enumerated()), id: \.element) { i, p in
+                        if i > 0 { Divider() }
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(p.category)
+                                if let d = p.detail {
+                                    Text(d).font(.caption).foregroundColor(.secondary)
+                                }
+                            }
+                            Spacer(minLength: 4)
+                            Text(p.allowed ? "On" : "Off")
+                                .font(.caption.weight(.medium))
+                                .padding(.horizontal, 6).padding(.vertical, 1)
+                                .background(Capsule().fill(p.allowed ? Color.green.opacity(0.18) : Color.secondary.opacity(0.15)))
+                                .foregroundColor(p.allowed ? .green : .secondary)
+                            Button {
+                                if let url = p.settingsURL { NSWorkspace.shared.open(url) }
+                            } label: {
+                                Image(systemName: "arrow.up.forward.square")
+                            }
+                            .buttonStyle(.borderless)
+                            .help("Open \(p.category) in System Settings")
+                            .accessibilityLabel("Open \(p.category) in System Settings")
+                        }
+                        .font(.callout)
+                        .padding(.vertical, 6)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.04)))
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("To show this app's Privacy & Security settings, Attic needs Full Disk Access (macOS keeps that list private).")
+                    .font(.caption).foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Open Full Disk Access settings") {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+                .controlSize(.small)
+            }
         }
     }
 
