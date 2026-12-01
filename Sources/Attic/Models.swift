@@ -75,14 +75,18 @@ enum LeftoverConfidence: String, CaseIterable {
 }
 
 enum UsageStatus: String {
-    case active = "In use"
+    /// Open right now.
+    case running = "In use"
+    /// Opened within the last 30 days.
+    case recent = "Recently used"
     case rare = "Rarely used"
     case unused = "Unused"
     case never = "Never used"
 
     var color: Color {
         switch self {
-        case .active: return .green
+        case .running: return .green
+        case .recent: return .blue
         case .rare: return .orange
         case .unused: return .red
         case .never: return .purple
@@ -131,12 +135,13 @@ struct Item: Identifiable, Hashable {
         return max(0, Int(Date().timeIntervalSince(lastUsed) / 86_400))
     }
 
-    func status(threshold: Int) -> UsageStatus? {
+    func status(threshold: Int, isRunning: Bool = false) -> UsageStatus? {
         if kind == .leftover { return nil }
+        if isRunning { return .running }
         guard let days = daysSinceUse else { return .never }
         if days >= threshold { return .unused }
         if days >= 30 { return .rare }
-        return .active
+        return .recent
     }
 
     /// Worth looking at: unused, never used, or any leftover.

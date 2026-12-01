@@ -57,13 +57,14 @@ struct Chip: View {
 }
 
 struct StatusChip: View {
+    @EnvironmentObject private var model: CleanupModel
     let item: Item
     let threshold: Int
 
     var body: some View {
         if let c = item.confidence {
             Chip(text: c.rawValue, color: c.color)
-        } else if let s = item.status(threshold: threshold) {
+        } else if let s = item.status(threshold: threshold, isRunning: model.isRunning(item)) {
             Chip(text: s.rawValue, color: s.color)
         }
     }

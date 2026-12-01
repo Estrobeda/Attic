@@ -57,6 +57,28 @@ final class CleanupModel: ObservableObject {
     @Published var phase: ScanPhase = .idle
     @Published var lastScan: Date?
     @Published var toast: Toast?
+    /// Bundle IDs of the apps open right now, kept current as apps launch and quit.
+    @Published private(set) var runningBundleIDs: Set<String> = []
+    private var workspaceObservers: [NSObjectProtocol] = []
+
+    init() {
+        refreshRunning()
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            workspaceObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.refreshRunning() }
+            })
+        }
+    }
+
+    private func refreshRunning() {
+        runningBundleIDs = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+    }
+
+    func isRunning(_ item: Item) -> Bool {
+        guard item.kind == .app, let id = item.bundleID else { return false }
+        return runningBundleIDs.contains(id)
+    }
 
     var isScanning: Bool { phase != .idle }
 
