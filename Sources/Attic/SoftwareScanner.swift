@@ -163,6 +163,8 @@ struct SoftwareScanner {
                      bundle?.object(forInfoDictionaryKey: "CFBundleExecutable") as? String]
             .compactMap { $0 }
             .filter { !generic.contains($0.lowercased()) }
+            // A name that's also a command-line tool (e.g. "eim") may be a folder the tool shares.
+            .filter { Shell.which($0.lowercased()) == nil }
         return [displayName] + extra
     }
 
