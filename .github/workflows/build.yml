@@ -1,0 +1,40 @@
+name: Build
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-26
+    steps:
+      # This repository uses SHA-256 commit IDs, which actions/checkout can't fetch yet,
+      # so check out by hand.
+      - name: Check out
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}"
+          git fetch --depth=1 origin "${{ github.sha }}"
+          git checkout --detach FETCH_HEAD
+          git log --oneline -1
+      - name: Show Swift version
+        run: swift --version
+      - name: Build Attic.app
+        run: ./build-app.sh
+      - name: Zip the app
+        run: cd build && ditto -c -k --keepParent Attic.app Attic.zip
+      # Publish with GitHub's own command-line tool instead of a JavaScript action,
+      # so nothing in the build runs Node.js.
+      - name: Publish as the "Latest build" release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest-build --cleanup-tag --yes --repo "${{ github.repository }}" || true
+          gh release create latest-build build/Attic.zip --repo "${{ github.repository }}" \
+            --prerelease --target "${{ github.sha }}" --title "Latest build" \
+            --notes "Built from ${GITHUB_REF_NAME} at ${GITHUB_SHA}. Unzip it. macOS blocks it the first time because it is not notarized: click Open Anyway in System Settings, Privacy and Security, or run xattr -dr com.apple.quarantine Attic.app."
