@@ -388,8 +388,12 @@ struct SummaryStrip: View {
             Text(explanation(candidates: candidates.count))
                 .font(.callout)
                 .foregroundColor(.secondary)
+                // At most two lines. A text that may grow to any height made SwiftUI think the
+                // window needed to be ~1,000 pt taller, which pushed every column up past the window's edges.
+                .lineLimit(2)
+                .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
+                .help(explanation(candidates: candidates.count))
             Button(section == .leftovers ? "Select all \(candidates.count) safe" : "Select all \(candidates.count)",
                    action: onSelectCandidates)
                 .buttonStyle(.borderedProminent)
