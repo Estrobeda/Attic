@@ -69,6 +69,20 @@ final class CleanupModel: ObservableObject {
                 MainActor.assumeIsolated { self?.refreshRunning() }
             })
         }
+        // Coming back to Attic after removing something in Finder or Terminal: drop what's gone.
+        workspaceObservers.append(NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.pruneMissing() }
+            })
+    }
+
+    /// Removes items whose app, tool or folder no longer exists on disk.
+    func pruneMissing() {
+        guard !isScanning, !items.isEmpty else { return }
+        items.removeAll { item in
+            let check = item.coreFiles.isEmpty ? item.files : item.coreFiles
+            return !check.isEmpty && check.allSatisfy { !FileInfo.exists($0.url) }
+        }
     }
 
     private func refreshRunning() {
@@ -173,6 +187,7 @@ final class CleanupModel: ObservableObject {
 
         let removedIDs = Set(outcome.removed.map(\.id))
         self.items.removeAll { removedIDs.contains($0.id) }
+        pruneMissing()   // also drops anything a package manager removed along with it
         if !outcome.removed.isEmpty {
             lastOutcome = outcome
             let what = outcome.removed.count == 1 ? outcome.removed[0].name : "\(outcome.removed.count) items"
