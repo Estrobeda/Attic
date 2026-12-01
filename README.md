@@ -55,5 +55,12 @@ Nothing is removed without the confirmation sheet.
 ## Download a built copy
 
 Every push is built on GitHub (the **Build** action) and published as the **Latest build** release.
-Download `Attic.zip` from the repository's Releases page. Because it's signed only for personal use, macOS asks the first time: Control-click Attic.app,
-choose **Open**, then **Open** again (or allow it in System Settings → Privacy & Security).
+Download `Attic.zip` from the repository's Releases page and unzip it.
+
+Attic is signed only for personal use (no Apple notarization), so macOS blocks it the first time with
+"could not verify Attic is free of malware". To allow it, either:
+
+- open **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to Attic, or
+- in Terminal: `xattr -dr com.apple.quarantine /path/to/Attic.app`
+
+Building it yourself with `./build-app.sh` avoids this, because macOS only checks downloaded apps.

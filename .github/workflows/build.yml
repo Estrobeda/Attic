@@ -37,4 +37,4 @@ jobs:
           gh release delete latest-build --cleanup-tag --yes --repo "${{ github.repository }}" || true
           gh release create latest-build build/Attic.zip --repo "${{ github.repository }}" \
             --prerelease --target "${{ github.sha }}" --title "Latest build" \
-            --notes "Built from ${GITHUB_REF_NAME} at ${GITHUB_SHA}. Unzip, then Control-click Attic.app and choose Open."
+            --notes "Built from ${GITHUB_REF_NAME} at ${GITHUB_SHA}. Unzip it. macOS blocks it the first time because it is not notarized: click Open Anyway in System Settings, Privacy and Security, or run xattr -dr com.apple.quarantine Attic.app."
