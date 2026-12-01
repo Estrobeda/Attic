@@ -100,7 +100,7 @@ struct SoftwareScanner {
         var files = [ItemFile(label: "App", url: url, size: 0, isCore: true)]
         files += index.files(bundleID: bundleID, name: name)
 
-        let usage = Self.appUsage(spotlight: FileInfo.spotlightLastUsed(url), files: files)
+        let usage = Self.appUsage(spotlight: FileInfo.spotlightLastUsed(url), files: files, bundleID: bundleID)
         return Item(
             id: "app:" + url.path,
             kind: .app,
@@ -157,14 +157,14 @@ struct SoftwareScanner {
     /// app updates, and misses apps that start at login, stay open or run as an extension. An app's
     /// own settings and data change when it runs, so their latest change is a second signal.
     /// Caches, logs and login items are left out: updaters and helpers write those on their own.
-    static func appUsage(spotlight: Date?, files: [ItemFile]) -> (date: Date?, note: String) {
+    static func appUsage(spotlight: Date?, files: [ItemFile], bundleID: String?) -> (date: Date?, note: String) {
         let ignored: Set<String> = ["Caches", "Logs", "Login item"]
         let activity = FileInfo.latest(files.filter { !$0.isCore && !ignored.contains($0.label) }.map { file in
             // A folder's own date only changes when something is added or removed directly in it,
             // so also look one level down.
             FileInfo.latest([FileInfo.modifiedDate(file.url)]
                             + FileInfo.children(file.url).prefix(200).map { FileInfo.modifiedDate($0) })
-        })
+        } + [containerActivity(bundleID: bundleID)])
         switch (spotlight, activity) {
         case let (s?, a?) where a > s:
             return (a, "Last activity in its settings or data. macOS's own record (Spotlight) last saw it opened "
@@ -175,8 +175,34 @@ struct SoftwareScanner {
         case (let s?, _):
             return (s, "Last opened, from macOS's own app usage records (Spotlight).")
         default:
-            return (nil, "macOS has no record of it being opened, and its settings and data haven't changed.")
+            return (nil, hasFullDiskAccess
+                    ? "macOS has no record of it being opened, and Attic found no recent changes in its settings or data."
+                    : "macOS has no record of it being opened, and Attic found no recent changes in its settings or data. "
+                      + "With Full Disk Access, Attic can also check sandboxed apps' data.")
         }
+    }
+
+    /// Whether Attic can read protected places such as other apps' sandbox containers.
+    static let hasFullDiskAccess = FileManager.default.isReadableFile(
+        atPath: FileInfo.home.appendingPathComponent("Library/Application Support/com.apple.TCC/TCC.db").path)
+
+    /// Latest change in a sandboxed app's container and its extensions' containers
+    /// (~/Library/Containers/<bundle ID>[.*]). Only with Full Disk Access: without it, macOS
+    /// asks for permission for every app's container.
+    static func containerActivity(bundleID: String?) -> Date? {
+        guard hasFullDiskAccess, let bundleID else { return nil }
+        let containers = FileInfo.home.appendingPathComponent("Library/Containers")
+        var dates: [Date?] = []
+        for container in FileInfo.children(containers)
+        where container.lastPathComponent == bundleID || container.lastPathComponent.hasPrefix(bundleID + ".") {
+            let library = container.appendingPathComponent("Data/Library")
+            for sub in FileInfo.children(library) where !["Caches", "Logs"].contains(sub.lastPathComponent) {
+                dates.append(FileInfo.modifiedDate(sub))
+                dates += FileInfo.children(sub).prefix(200).map { FileInfo.modifiedDate($0) }
+            }
+            dates.append(FileInfo.modifiedDate(container.appendingPathComponent("Data/Documents")))
+        }
+        return FileInfo.latest(dates)
     }
 
     private func scanHomebrew() -> BrewResult {
@@ -279,7 +305,7 @@ struct SoftwareScanner {
             files += index.files(bundleID: bundleID, name: displayName)
 
             let usage = Self.appUsage(spotlight: FileInfo.latest(appURLs.map { FileInfo.spotlightLastUsed($0) }),
-                                      files: files)
+                                      files: files, bundleID: bundleID)
             result.items.append(Item(
                 id: "cask:" + fullToken,
                 kind: .app,
