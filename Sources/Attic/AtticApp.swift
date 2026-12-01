@@ -10,7 +10,7 @@ struct AtticApp: App {
         WindowGroup("Attic") {
             ContentView()
                 .environmentObject(model)
-                .frame(minWidth: 1040, minHeight: 620)
+                .frame(minWidth: 900, minHeight: 480)
         }
         .commands {
             CommandGroup(after: .newItem) {

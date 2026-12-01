@@ -96,6 +96,7 @@ struct ContentView: View {
                 StatusBar(selected: selectedItems, section: section,
                           onRemove: { requestRemoval(selectedItems) })
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .navigationTitle(section.title)
             .navigationSubtitle(subtitle(items))
             .toolbar {
@@ -178,8 +179,8 @@ struct SidebarView: View {
     @Binding var threshold: Int
 
     var body: some View {
+        // No scroll view: everything fits, and a scroll view here kept jumping to its bottom.
         VStack(alignment: .leading, spacing: 0) {
-            ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
                     header("Library")
                     ForEach(LibrarySection.allCases) { s in
@@ -223,9 +224,10 @@ struct SidebarView: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.top, 8)
-            }
+            Spacer(minLength: 12)
             DiskCard().padding(12)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     private func header(_ text: String) -> some View {

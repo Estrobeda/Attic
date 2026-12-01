@@ -24,7 +24,6 @@ struct InspectorView: View {
                     .help("Close (Esc)")
                     .accessibilityLabel("Close details")
                 }
-                .padding(.bottom, -10)
                 if items.count == 1, let item = items.first {
                     detail(item)
                     if let url = item.mainURL, url.pathExtension == "app" {
@@ -38,6 +37,8 @@ struct InspectorView: View {
             .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .defaultScrollAnchor(.top)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     // MARK: One item
