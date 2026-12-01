@@ -97,6 +97,8 @@ struct ContentView: View {
                     onReveal: { ids in model.items.filter { ids.contains($0.id) }.forEach { model.reveal($0) } }
                 )
                 StatusBar(selected: selectedItems, section: section,
+                          // The details panel has its own button; this one is for when it's hidden.
+                          showsRemove: !inspectorShown.wrappedValue,
                           onRemove: { requestRemoval(selectedItems) })
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -458,6 +460,8 @@ struct StatusBar: View {
     @EnvironmentObject private var model: CleanupModel
     let selected: [Item]
     let section: LibrarySection
+    /// Only while the details panel is hidden, so there's never two remove buttons.
+    let showsRemove: Bool
     let onRemove: () -> Void
 
     var body: some View {
@@ -479,7 +483,7 @@ struct StatusBar: View {
             } else {
                 Text("\(selected.count) selected  |  \(Format.bytes(selected.reduce(0) { $0 + $1.totalSize }))")
                     .monospacedDigit()
-                if selected.count > 1 {
+                if showsRemove {
                     Button(section == .leftovers ? "Move to Trash…" : "Uninstall…", role: .destructive, action: onRemove)
                         .buttonStyle(.borderedProminent)
                         .tint(.red)
