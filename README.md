@@ -54,6 +54,6 @@ Nothing is removed without the confirmation sheet.
 
 ## Download a built copy
 
-Every push is built on GitHub (the **Build** action). Open the latest run and download **Attic** under
-Artifacts. Because it's signed only for personal use, macOS asks the first time: Control-click Attic.app,
+Every push is built on GitHub (the **Build** action) and published as the **Latest build** release.
+Download `Attic.zip` from the repository's Releases page. Because it's signed only for personal use, macOS asks the first time: Control-click Attic.app,
 choose **Open**, then **Open** again (or allow it in System Settings → Privacy & Security).

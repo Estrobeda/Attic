@@ -4,6 +4,9 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: macos-26
@@ -25,8 +28,13 @@ jobs:
         run: ./build-app.sh
       - name: Zip the app
         run: cd build && ditto -c -k --keepParent Attic.app Attic.zip
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Attic
-          path: build/Attic.zip
-          retention-days: 14
+      # Publish with GitHub's own command-line tool instead of a JavaScript action,
+      # so nothing in the build runs Node.js.
+      - name: Publish as the "Latest build" release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest-build --cleanup-tag --yes --repo "${{ github.repository }}" || true
+          gh release create latest-build build/Attic.zip --repo "${{ github.repository }}" \
+            --prerelease --target "${{ github.sha }}" --title "Latest build" \
+            --notes "Built from ${GITHUB_REF_NAME} at ${GITHUB_SHA}. Unzip, then Control-click Attic.app and choose Open."
