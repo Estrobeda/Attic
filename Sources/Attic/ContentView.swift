@@ -41,8 +41,9 @@ struct ContentView: View {
     @State private var selection = Set<Item.ID>()
     @State private var sortOrder = [KeyPathComparator(\Item.totalSize, order: .reverse)]
     @State private var removalRequest: RemovalRequest?
-    /// Whether the details panel is open. It only appears while something is selected.
-    @AppStorage("detailsOpen") private var detailsOpen = true
+    /// Whether the details panel is open. It only appears while something is selected,
+    /// and selecting something else opens it again after Hide.
+    @State private var detailsOpen = true
 
     private var sectionItems: [Item] {
         model.items.filter { $0.kind == section.kind }
@@ -142,6 +143,9 @@ struct ContentView: View {
         .onChange(of: section) {
             selection.removeAll()
             search = ""
+        }
+        .onChange(of: selection) { _, new in
+            if !new.isEmpty { withAnimation { detailsOpen = true } }
         }
         .onExitCommand { selection.removeAll() }
         .task {
