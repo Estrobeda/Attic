@@ -159,12 +159,18 @@ struct SoftwareScanner {
         // Generic executable names that many apps share (VS Code's is "Electron") must never match.
         let generic: Set<String> = ["electron", "app", "main", "launcher", "run", "start", "java", "python",
                                     "node", "applet", "stub", "wrapper", "universal", "macos", "mac"]
+        let appPath = bundle?.bundleURL.resolvingSymlinksInPath().path
         let extra = [bundle?.object(forInfoDictionaryKey: "CFBundleName") as? String,
                      bundle?.object(forInfoDictionaryKey: "CFBundleExecutable") as? String]
             .compactMap { $0 }
             .filter { !generic.contains($0.lowercased()) }
-            // A name that's also a command-line tool (e.g. "eim") may be a folder the tool shares.
-            .filter { Shell.which($0.lowercased()) == nil }
+            // A name that's also a command-line tool from somewhere else (e.g. "eim") may be a folder
+            // the tool shares. Commands the app installs itself (VS Code's `code`) don't count.
+            .filter { name in
+                guard let tool = Shell.which(name.lowercased()) else { return true }
+                let real = URL(fileURLWithPath: tool).resolvingSymlinksInPath().path
+                return appPath.map { real.hasPrefix($0 + "/") } ?? false
+            }
         return [displayName] + extra
     }
 
