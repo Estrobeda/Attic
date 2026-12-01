@@ -13,6 +13,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Attic"
 cp "$BINDIR/AtticAskpass" "$APP/Contents/MacOS/attic-askpass"
 cp Info.plist "$APP/Contents/Info.plist"
+cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 # Ad-hoc signature so macOS will run it on this Mac. The helper is signed first, as nested code.
 codesign --force --sign - "$APP/Contents/MacOS/attic-askpass"
 codesign --force --sign - "$APP"
