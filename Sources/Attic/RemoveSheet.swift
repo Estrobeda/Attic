@@ -21,7 +21,7 @@ struct RemoveSheet: View {
     private var commands: [String] {
         let withCommand = items.compactMap(\.command)
         let groups = Dictionary(grouping: withCommand, by: \.groupKey)
-        return groups.keys.sorted().compactMap { key in
+        return groups.keys.sorted().compactMap { key -> String? in
             guard let group = groups[key], let first = group.first else { return nil }
             return ([first.tool] + first.arguments + group.map(\.name)).joined(separator: " ")
         }

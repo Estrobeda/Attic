@@ -2,7 +2,7 @@ import Foundation
 import AppKit
 
 /// Finds installed apps and command-line tools. Read-only: nothing here changes the disk.
-struct Scanner {
+struct SoftwareScanner {
     let fm = FileManager.default
     let home = FileInfo.home
     let index = LibraryIndex()

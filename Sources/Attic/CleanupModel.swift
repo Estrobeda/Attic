@@ -41,7 +41,7 @@ final class CleanupModel: ObservableObject {
         scanStatus = "Starting…"
         Task {
             let found = await Task.detached(priority: .userInitiated) { () -> [Item] in
-                Scanner().scanAll { message in
+                SoftwareScanner().scanAll { message in
                     Task { @MainActor [weak self] in self?.scanStatus = message }
                 }
             }.value
