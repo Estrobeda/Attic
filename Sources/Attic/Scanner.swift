@@ -1,0 +1,365 @@
+import Foundation
+import AppKit
+
+/// Finds installed apps and command-line tools. Read-only: nothing here changes the disk.
+struct Scanner {
+    let fm = FileManager.default
+    let home = FileInfo.home
+    let index = LibraryIndex()
+    let history = ShellHistory()
+
+    func scanAll(progress: (String) -> Void) -> [Item] {
+        var items: [Item] = []
+
+        progress("Reading Homebrew…")
+        let brew = scanHomebrew()
+        items += brew.items
+
+        progress("Reading apps…")
+        items += scanApps(skipping: brew.caskAppPaths)
+
+        progress("Reading npm, pipx and Cargo…")
+        items += scanNpm()
+        items += scanPipx()
+        items += scanCargo()
+
+        progress("Reading other command-line tools…")
+        items += scanLooseBinaries()
+
+        progress("Looking for leftovers…")
+        items += LeftoverFinder(installed: items, index: index).scan()
+        return items
+    }
+
+    /// For command-line tools: the later of "last typed in the shell" and "file last read".
+    private func toolLastUsed(commands: [String], programFiles: [URL]) -> (Date?, String) {
+        let typed = history.lastRun(of: commands)
+        let read = FileInfo.latest(programFiles.map { FileInfo.accessDate($0.path) })
+        let note = "Last run comes from your zsh history and when the program file was last read."
+        return (FileInfo.latest([typed, read]), note)
+    }
+
+    // MARK: Apps
+
+    private func appFolders() -> [URL] {
+        let roots = [URL(fileURLWithPath: "/Applications"), home.appendingPathComponent("Applications")]
+        var folders: [URL] = []
+        for root in roots where FileInfo.isDirectory(root) {
+            folders.append(root)
+            // One level of subfolders, e.g. /Applications/Utilities or "/Applications/Some Suite".
+            for child in FileInfo.children(root) where child.pathExtension != "app" && FileInfo.isDirectory(child) {
+                folders.append(child)
+            }
+        }
+        return folders
+    }
+
+    private func scanApps(skipping caskApps: Set<String>) -> [Item] {
+        var items: [Item] = []
+        for folder in appFolders() {
+            for url in FileInfo.children(folder) where url.pathExtension == "app" {
+                if caskApps.contains(url.resolvingSymlinksInPath().path) { continue }
+                items.append(appItem(url))
+            }
+        }
+        return items
+    }
+
+    private func appItem(_ url: URL) -> Item {
+        let bundle = Bundle(url: url)
+        let bundleID = bundle?.bundleIdentifier
+        let version = bundle?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        let name = (fm.displayName(atPath: url.path) as NSString).deletingPathExtension
+        let fromAppStore = fm.fileExists(atPath: url.appendingPathComponent("Contents/_MASReceipt/receipt").path)
+
+        var source = fromAppStore ? "App Store" : "Direct download"
+        var protectedReason: String?
+        if let bundleID, bundleID.hasPrefix("com.apple."), !fromAppStore {
+            // Apple apps from the App Store (Xcode, Pages, …) can go. The ones that ship with macOS can't.
+            source = "Comes with macOS"
+            protectedReason = "Comes with macOS and can't be removed."
+        }
+
+        var files = [ItemFile(label: "App", url: url, size: FileInfo.diskSize(url), isCore: true)]
+        files += index.files(bundleID: bundleID, name: name)
+
+        return Item(
+            id: "app:" + url.path,
+            kind: .app,
+            name: name,
+            source: source,
+            version: version,
+            bundleID: bundleID,
+            files: files,
+            lastUsed: FileInfo.spotlightLastUsed(url),
+            lastUsedNote: "Last opened comes from macOS's own app usage records (Spotlight).",
+            protectedReason: protectedReason
+        )
+    }
+
+    // MARK: Homebrew
+
+    struct BrewResult {
+        var items: [Item] = []
+        /// Apps that belong to a cask, so they aren't listed twice.
+        var caskAppPaths: Set<String> = []
+    }
+
+    private func scanHomebrew() -> BrewResult {
+        var result = BrewResult()
+        guard let brew = Shell.which("brew") else { return result }
+        let prefix = URL(fileURLWithPath: brew).resolvingSymlinksInPath()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let info = Shell.run(brew, ["info", "--json=v2", "--installed"])
+        guard info.ok,
+              let json = try? JSONSerialization.jsonObject(with: Data(info.output.utf8)) as? [String: Any]
+        else { return result }
+
+        let formulae = json["formulae"] as? [[String: Any]] ?? []
+        // Who needs whom, among installed formulae.
+        var neededBy: [String: [String]] = [:]
+        for f in formulae {
+            guard let name = f["name"] as? String else { continue }
+            for dep in f["dependencies"] as? [String] ?? [] {
+                neededBy[(dep as NSString).lastPathComponent, default: []].append(name)
+            }
+        }
+
+        for f in formulae {
+            guard let name = f["name"] as? String else { continue }
+            let fullName = f["full_name"] as? String ?? name
+            let installed = (f["installed"] as? [[String: Any]])?.last
+            let version = installed?["version"] as? String ?? ""
+            let asDependency = installed?["installed_as_dependency"] as? Bool ?? false
+            let keg = prefix.appendingPathComponent("Cellar").appendingPathComponent(name)
+
+            var programs: [URL] = []
+            for versionDir in FileInfo.children(keg) {
+                programs += FileInfo.children(versionDir.appendingPathComponent("bin"))
+                programs += FileInfo.children(versionDir.appendingPathComponent("sbin"))
+            }
+            let (lastUsed, toolNote) = toolLastUsed(commands: programs.map(\.lastPathComponent), programFiles: programs)
+            let note = programs.isEmpty
+                ? "This is a library with no programs of its own, so there's no use to track." : toolNote
+
+            var summary = f["desc"] as? String ?? ""
+            if asDependency { summary = "Installed as a dependency. " + summary }
+
+            var warning: String?
+            if ["postgresql", "mysql", "mariadb", "mongodb", "redis"].contains(where: { name.hasPrefix($0) }) {
+                warning = "May hold local databases in \(prefix.path)/var. Uninstalling leaves those in place."
+            }
+
+            result.items.append(Item(
+                id: "brew:" + fullName,
+                kind: .cli,
+                name: name,
+                source: "brew",
+                version: version,
+                summary: summary,
+                files: [ItemFile(label: "Installed files", url: keg, size: FileInfo.diskSize(keg), isCore: true)],
+                lastUsed: lastUsed,
+                lastUsedNote: note,
+                command: UninstallCommand(executable: brew, arguments: ["uninstall"], name: fullName),
+                neededBy: neededBy[name] ?? [],
+                warning: warning
+            ))
+        }
+
+        let appDirs = [URL(fileURLWithPath: "/Applications"), home.appendingPathComponent("Applications")]
+        for c in json["casks"] as? [[String: Any]] ?? [] {
+            guard let token = c["token"] as? String else { continue }
+            let fullToken = c["full_token"] as? String ?? token
+            let displayName = (c["name"] as? [String])?.first ?? token
+            let version = c["installed"] as? String ?? ""
+            let caskroom = prefix.appendingPathComponent("Caskroom").appendingPathComponent(token)
+
+            var appURLs: [URL] = []
+            for artifact in c["artifacts"] as? [[String: Any]] ?? [] {
+                for entry in artifact["app"] as? [Any] ?? [] {
+                    guard let appName = entry as? String else { continue }
+                    for dir in appDirs {
+                        let u = dir.appendingPathComponent(appName)
+                        if fm.fileExists(atPath: u.path) { appURLs.append(u) }
+                    }
+                }
+            }
+            for u in appURLs { result.caskAppPaths.insert(u.resolvingSymlinksInPath().path) }
+
+            let bundleID = appURLs.first.flatMap { Bundle(url: $0)?.bundleIdentifier }
+            var files = appURLs.map { ItemFile(label: "App", url: $0, size: FileInfo.diskSize($0), isCore: true) }
+            files.append(ItemFile(label: "Homebrew files", url: caskroom, size: FileInfo.diskSize(caskroom), isCore: true))
+            files += index.files(bundleID: bundleID, name: displayName)
+
+            result.items.append(Item(
+                id: "cask:" + fullToken,
+                kind: .app,
+                name: displayName,
+                source: "Homebrew cask",
+                version: version,
+                bundleID: bundleID,
+                summary: c["desc"] as? String ?? "",
+                files: files,
+                lastUsed: FileInfo.latest(appURLs.map { FileInfo.spotlightLastUsed($0) }),
+                lastUsedNote: "Last opened comes from macOS's own app usage records (Spotlight).",
+                command: UninstallCommand(executable: brew, arguments: ["uninstall", "--cask"], name: fullToken)
+            ))
+        }
+        return result
+    }
+
+    // MARK: npm
+
+    private func scanNpm() -> [Item] {
+        guard let npm = Shell.which("npm") else { return [] }
+        let root = Shell.run(npm, ["root", "-g"]).output.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !root.isEmpty else { return [] }
+
+        var packageDirs: [URL] = []
+        for child in FileInfo.children(URL(fileURLWithPath: root)) where !child.lastPathComponent.hasPrefix(".") {
+            if child.lastPathComponent.hasPrefix("@") {
+                packageDirs += FileInfo.children(child)   // scoped packages, e.g. @angular/cli
+            } else {
+                packageDirs.append(child)
+            }
+        }
+
+        return packageDirs.map { dir -> Item in
+            let pkg = FileInfo.readJSON(dir.appendingPathComponent("package.json")) as? [String: Any] ?? [:]
+            let name = pkg["name"] as? String ?? dir.lastPathComponent
+            var commands: [String] = []
+            var programs: [URL] = []
+            if let b = pkg["bin"] as? String {
+                commands = [(name as NSString).lastPathComponent]
+                programs = [dir.appendingPathComponent(b)]
+            } else if let b = pkg["bin"] as? [String: String] {
+                commands = Array(b.keys)
+                programs = b.values.map { dir.appendingPathComponent($0) }
+            }
+            let (lastUsed, note) = toolLastUsed(commands: commands, programFiles: programs)
+            let bundled = ["npm", "corepack"].contains(name)
+            return Item(
+                id: "npm:" + name,
+                kind: .cli,
+                name: name,
+                source: "npm",
+                version: pkg["version"] as? String ?? "",
+                summary: pkg["description"] as? String ?? "",
+                files: [ItemFile(label: "Installed files", url: dir, size: FileInfo.diskSize(dir), isCore: true)],
+                lastUsed: lastUsed,
+                lastUsedNote: note,
+                command: UninstallCommand(executable: npm, arguments: ["uninstall", "-g"], name: name),
+                protectedReason: bundled ? "Comes with Node.js." : nil
+            )
+        }
+    }
+
+    // MARK: pipx
+
+    private func scanPipx() -> [Item] {
+        var homes = [home.appendingPathComponent(".local/pipx"), home.appendingPathComponent(".local/share/pipx")]
+        if let custom = ProcessInfo.processInfo.environment["PIPX_HOME"] {
+            homes.insert(URL(fileURLWithPath: custom), at: 0)
+        }
+        let pipx = Shell.which("pipx")
+        var items: [Item] = []
+        var seen = Set<String>()
+        for pipxHome in homes {
+            for venv in FileInfo.children(pipxHome.appendingPathComponent("venvs")) where FileInfo.isDirectory(venv) {
+                let name = venv.lastPathComponent
+                guard seen.insert(name).inserted else { continue }
+                let meta = FileInfo.readJSON(venv.appendingPathComponent("pipx_metadata.json")) as? [String: Any]
+                let main = meta?["main_package"] as? [String: Any]
+                let apps = main?["apps"] as? [String] ?? []
+                let (lastUsed, note) = toolLastUsed(
+                    commands: apps, programFiles: apps.map { venv.appendingPathComponent("bin/" + $0) })
+                items.append(Item(
+                    id: "pipx:" + name,
+                    kind: .cli,
+                    name: name,
+                    source: "pipx",
+                    version: main?["package_version"] as? String ?? "",
+                    files: [ItemFile(label: "Installed files", url: venv, size: FileInfo.diskSize(venv), isCore: true)],
+                    lastUsed: lastUsed,
+                    lastUsedNote: note,
+                    command: pipx.map { UninstallCommand(executable: $0, arguments: ["uninstall"], name: name) }
+                ))
+            }
+        }
+        return items
+    }
+
+    // MARK: Cargo
+
+    private func scanCargo() -> [Item] {
+        let cargoHome = ProcessInfo.processInfo.environment["CARGO_HOME"].map { URL(fileURLWithPath: $0) }
+            ?? home.appendingPathComponent(".cargo")
+        guard let json = FileInfo.readJSON(cargoHome.appendingPathComponent(".crates2.json")) as? [String: Any],
+              let installs = json["installs"] as? [String: Any]
+        else { return [] }
+        let cargo = cargoHome.appendingPathComponent("bin/cargo").path
+        let hasCargo = fm.isExecutableFile(atPath: cargo)
+
+        var items: [Item] = []
+        for (key, value) in installs {
+            // Keys look like "ripgrep 14.1.0 (registry+https://…)".
+            let parts = key.split(separator: " ")
+            guard let crate = parts.first.map(String.init) else { continue }
+            let bins = (value as? [String: Any])?["bins"] as? [String] ?? []
+            let binURLs = bins.map { cargoHome.appendingPathComponent("bin/" + $0) }
+            let (lastUsed, note) = toolLastUsed(commands: bins, programFiles: binURLs)
+            items.append(Item(
+                id: "cargo:" + crate,
+                kind: .cli,
+                name: crate,
+                source: "cargo",
+                version: parts.count > 1 ? String(parts[1]) : "",
+                summary: bins.isEmpty ? "" : "Installs " + bins.joined(separator: ", "),
+                files: binURLs.map { ItemFile(label: "Program", url: $0, size: FileInfo.diskSize($0), isCore: true) },
+                lastUsed: lastUsed,
+                lastUsedNote: note,
+                command: hasCargo ? UninstallCommand(executable: cargo, arguments: ["uninstall"], name: crate) : nil
+            ))
+        }
+        return items
+    }
+
+    // MARK: Loose programs
+
+    /// Programs in the usual bin folders that no package manager owns,
+    /// e.g. something a .pkg installer put there or that was copied in by hand.
+    private func scanLooseBinaries() -> [Item] {
+        let dirs = ["/usr/local/bin", "/opt/homebrew/bin",
+                    home.appendingPathComponent(".local/bin").path, home.appendingPathComponent("bin").path]
+        let owned = ["/Cellar/", "/Caskroom/", "/node_modules/", "/pipx/", "/.cargo/", "/Homebrew/", ".app/Contents/"]
+        var items: [Item] = []
+        var seen = Set<String>()
+        for dir in dirs {
+            for url in FileInfo.children(URL(fileURLWithPath: dir)) {
+                let name = url.lastPathComponent
+                if name.hasPrefix(".") || name == "brew" { continue }
+                let target = url.resolvingSymlinksInPath()
+                if owned.contains(where: { target.path.contains($0) }) { continue }
+                if FileInfo.isDirectory(target) || !fm.isExecutableFile(atPath: target.path) { continue }
+                guard seen.insert(url.path).inserted else { continue }
+                let isLink = FileInfo.isSymlink(url)
+                let (lastUsed, note) = toolLastUsed(commands: [name], programFiles: [url])
+                // For a link, only the link is removed (not what it points to), so it frees almost nothing.
+                let file = ItemFile(label: isLink ? "Link" : "Program", url: url,
+                                    size: FileInfo.diskSize(url), isCore: true)
+                items.append(Item(
+                    id: "bin:" + url.path,
+                    kind: .cli,
+                    name: name,
+                    source: "other",
+                    summary: isLink ? "Link to " + (target.path as NSString).abbreviatingWithTildeInPath
+                                    : "Not managed by a package manager",
+                    files: [file],
+                    lastUsed: lastUsed,
+                    lastUsedNote: note
+                ))
+            }
+        }
+        return items
+    }
+}
