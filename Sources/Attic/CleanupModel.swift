@@ -23,33 +23,118 @@ struct Toast: Identifiable {
     let canUndo: Bool
 }
 
+enum ScanPhase: Equatable {
+    case idle
+    case discovering(String)
+    case measuring(done: Int, total: Int)
+}
+
+/// Collects sizes measured on background threads until the window picks them up.
+final class SizeCollector {
+    private let lock = NSLock()
+    private var pending: [String: [Int64]] = [:]
+    private var doneCount = 0
+
+    func add(id: String, sizes: [Int64]) {
+        lock.lock()
+        pending[id] = sizes
+        doneCount += 1
+        lock.unlock()
+    }
+
+    func drain() -> (sizes: [String: [Int64]], done: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        let out = pending
+        pending = [:]
+        return (out, doneCount)
+    }
+}
+
 @MainActor
 final class CleanupModel: ObservableObject {
     @Published var items: [Item] = []
-    @Published var isScanning = false
-    @Published var scanStatus = ""
+    @Published var phase: ScanPhase = .idle
     @Published var lastScan: Date?
     @Published var toast: Toast?
+
+    var isScanning: Bool { phase != .idle }
+
+    var scanStatus: String {
+        switch phase {
+        case .idle: return ""
+        case .discovering(let text): return text
+        case let .measuring(done, total): return "Measuring sizes · \(done) of \(total)"
+        }
+    }
 
     private var lastOutcome: RemovalOutcome?
 
     // MARK: Scan
 
+    /// Two passes. First everything is listed without sizes, batch by batch, so the window is
+    /// usable within seconds. Then sizes are measured in the background and filled in as they
+    /// arrive; apps come first.
     func scan() {
         guard !isScanning else { return }
-        isScanning = true
-        scanStatus = "Starting…"
+        items = []
+        phase = .discovering("Starting…")
         Task {
-            let found = await Task.detached(priority: .userInitiated) { () -> [Item] in
-                SoftwareScanner().scanAll { message in
-                    Task { @MainActor [weak self] in self?.scanStatus = message }
+            await Task.detached(priority: .userInitiated) { [weak self] in
+                _ = await SoftwareScanner().discover { event in
+                    await MainActor.run { self?.apply(event) }
                 }
             }.value
-            items = found
-            isScanning = false
-            scanStatus = ""
+            await measureSizes()
+            phase = .idle
             lastScan = Date()
         }
+    }
+
+    private func apply(_ event: SoftwareScanner.Event) {
+        switch event {
+        case .status(let text):
+            phase = .discovering(text)
+        case .add(let new):
+            items += new
+        case .remove(let ids):
+            items.removeAll { ids.contains($0.id) }
+        }
+    }
+
+    private func measureSizes() async {
+        let order: [ItemKind] = [.app, .cli, .leftover]
+        let todo = items.filter { !$0.sizeKnown }
+            .sorted { (order.firstIndex(of: $0.kind) ?? 0) < (order.firstIndex(of: $1.kind) ?? 0) }
+        guard !todo.isEmpty else { return }
+        let collector = SizeCollector()
+        phase = .measuring(done: 0, total: todo.count)
+
+        let worker = Task.detached(priority: .utility) {
+            DispatchQueue.concurrentPerform(iterations: todo.count) { i in
+                let sizes = todo[i].files.map { FileInfo.diskSize($0.url) }
+                collector.add(id: todo[i].id, sizes: sizes)
+            }
+        }
+        while true {
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            let (sizes, done) = collector.drain()
+            applySizes(sizes)
+            phase = .measuring(done: done, total: todo.count)
+            if done >= todo.count { break }
+        }
+        await worker.value
+    }
+
+    private func applySizes(_ sizes: [String: [Int64]]) {
+        guard !sizes.isEmpty else { return }
+        var updated = items
+        for i in updated.indices {
+            guard let s = sizes[updated[i].id], s.count == updated[i].files.count else { continue }
+            for j in s.indices { updated[i].files[j].size = s[j] }
+            updated[i].sizeKnown = true
+        }
+        items = updated
     }
 
     // MARK: Remove

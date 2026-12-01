@@ -8,27 +8,45 @@ struct SoftwareScanner {
     let index = LibraryIndex()
     let history = ShellHistory()
 
-    func scanAll(progress: (String) -> Void) -> [Item] {
-        var items: [Item] = []
+    enum Event {
+        case status(String)
+        case add([Item])
+        case remove(Set<String>)
+    }
 
-        progress("Reading Homebrew…")
+    /// Finds everything without measuring sizes, so the list can show up within seconds.
+    /// Fast sources go first; each batch is sent to the window as soon as it's ready.
+    /// Sizes are measured afterwards (see CleanupModel).
+    func discover(emit: (Event) async -> Void) async -> [Item] {
+        var all: [Item] = []
+
+        await emit(.status("Finding apps…"))
+        let apps = scanApps()
+        all += apps
+        await emit(.add(apps))
+
+        await emit(.status("Finding command-line tools…"))
+        let tools = scanNpm() + scanPipx() + scanCargo() + scanLooseBinaries()
+        all += tools
+        await emit(.add(tools))
+
+        await emit(.status("Reading Homebrew…"))
         let brew = scanHomebrew()
-        items += brew.items
+        // Apps installed by a cask are shown once, as the cask.
+        let duplicateIDs = Set(all.filter { item in
+            item.kind == .app && item.command == nil
+                && brew.caskAppPaths.contains(item.mainURL?.resolvingSymlinksInPath().path ?? "")
+        }.map(\.id))
+        all.removeAll { duplicateIDs.contains($0.id) }
+        all += brew.items
+        await emit(.remove(duplicateIDs))
+        await emit(.add(brew.items))
 
-        progress("Reading apps…")
-        items += scanApps(skipping: brew.caskAppPaths)
-
-        progress("Reading npm, pipx and Cargo…")
-        items += scanNpm()
-        items += scanPipx()
-        items += scanCargo()
-
-        progress("Reading other command-line tools…")
-        items += scanLooseBinaries()
-
-        progress("Looking for leftovers…")
-        items += LeftoverFinder(installed: items, index: index).scan()
-        return items
+        await emit(.status("Looking for leftovers…"))
+        let leftovers = LeftoverFinder(installed: all, index: index).scan()
+        all += leftovers
+        await emit(.add(leftovers))
+        return all
     }
 
     /// For command-line tools: the later of "last typed in the shell" and "file last read".
@@ -54,11 +72,10 @@ struct SoftwareScanner {
         return folders
     }
 
-    private func scanApps(skipping caskApps: Set<String>) -> [Item] {
+    private func scanApps() -> [Item] {
         var items: [Item] = []
         for folder in appFolders() {
             for url in FileInfo.children(folder) where url.pathExtension == "app" {
-                if caskApps.contains(url.resolvingSymlinksInPath().path) { continue }
                 items.append(appItem(url))
             }
         }
@@ -80,7 +97,7 @@ struct SoftwareScanner {
             protectedReason = "Comes with macOS and can't be removed."
         }
 
-        var files = [ItemFile(label: "App", url: url, size: FileInfo.diskSize(url), isCore: true)]
+        var files = [ItemFile(label: "App", url: url, size: 0, isCore: true)]
         files += index.files(bundleID: bundleID, name: name)
 
         return Item(
@@ -157,7 +174,7 @@ struct SoftwareScanner {
                 source: "brew",
                 version: version,
                 summary: summary,
-                files: [ItemFile(label: "Installed files", url: keg, size: FileInfo.diskSize(keg), isCore: true)],
+                files: [ItemFile(label: "Installed files", url: keg, size: 0, isCore: true)],
                 lastUsed: lastUsed,
                 lastUsedNote: note,
                 command: UninstallCommand(executable: brew, arguments: ["uninstall"], name: fullName),
@@ -187,8 +204,8 @@ struct SoftwareScanner {
             for u in appURLs { result.caskAppPaths.insert(u.resolvingSymlinksInPath().path) }
 
             let bundleID = appURLs.first.flatMap { Bundle(url: $0)?.bundleIdentifier }
-            var files = appURLs.map { ItemFile(label: "App", url: $0, size: FileInfo.diskSize($0), isCore: true) }
-            files.append(ItemFile(label: "Homebrew files", url: caskroom, size: FileInfo.diskSize(caskroom), isCore: true))
+            var files = appURLs.map { ItemFile(label: "App", url: $0, size: 0, isCore: true) }
+            files.append(ItemFile(label: "Homebrew files", url: caskroom, size: 0, isCore: true))
             files += index.files(bundleID: bundleID, name: displayName)
 
             result.items.append(Item(
@@ -245,7 +262,7 @@ struct SoftwareScanner {
                 source: "npm",
                 version: pkg["version"] as? String ?? "",
                 summary: pkg["description"] as? String ?? "",
-                files: [ItemFile(label: "Installed files", url: dir, size: FileInfo.diskSize(dir), isCore: true)],
+                files: [ItemFile(label: "Installed files", url: dir, size: 0, isCore: true)],
                 lastUsed: lastUsed,
                 lastUsedNote: note,
                 command: UninstallCommand(executable: npm, arguments: ["uninstall", "-g"], name: name),
@@ -279,7 +296,7 @@ struct SoftwareScanner {
                     name: name,
                     source: "pipx",
                     version: main?["package_version"] as? String ?? "",
-                    files: [ItemFile(label: "Installed files", url: venv, size: FileInfo.diskSize(venv), isCore: true)],
+                    files: [ItemFile(label: "Installed files", url: venv, size: 0, isCore: true)],
                     lastUsed: lastUsed,
                     lastUsedNote: note,
                     command: pipx.map { UninstallCommand(executable: $0, arguments: ["uninstall"], name: name) }
@@ -315,7 +332,7 @@ struct SoftwareScanner {
                 source: "cargo",
                 version: parts.count > 1 ? String(parts[1]) : "",
                 summary: bins.isEmpty ? "" : "Installs " + bins.joined(separator: ", "),
-                files: binURLs.map { ItemFile(label: "Program", url: $0, size: FileInfo.diskSize($0), isCore: true) },
+                files: binURLs.map { ItemFile(label: "Program", url: $0, size: 0, isCore: true) },
                 lastUsed: lastUsed,
                 lastUsedNote: note,
                 command: hasCargo ? UninstallCommand(executable: cargo, arguments: ["uninstall"], name: crate) : nil
@@ -346,7 +363,7 @@ struct SoftwareScanner {
                 let (lastUsed, note) = toolLastUsed(commands: [name], programFiles: [url])
                 // For a link, only the link is removed (not what it points to), so it frees almost nothing.
                 let file = ItemFile(label: isLink ? "Link" : "Program", url: url,
-                                    size: FileInfo.diskSize(url), isCore: true)
+                                    size: 0, isCore: true)
                 items.append(Item(
                     id: "bin:" + url.path,
                     kind: .cli,

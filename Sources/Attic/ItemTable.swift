@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct ItemTable: View {
+    @EnvironmentObject private var model: CleanupModel
     let items: [Item]
     let section: LibrarySection
     let threshold: Int
@@ -14,7 +15,7 @@ struct ItemTable: View {
         let nameTitle: String = section == .leftovers ? "Folder" : "Name"
         let dateTitle: String = section == .leftovers ? "Last modified" : "Last used"
         if items.isEmpty {
-            Text("Nothing matches. Try another filter.")
+            Text(model.isScanning ? "Scanning…" : "Nothing matches. Try another filter.")
                 .foregroundColor(.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
@@ -35,7 +36,7 @@ struct ItemTable: View {
                     HStack(spacing: 8) {
                         Spacer(minLength: 0)
                         SizeBar(fraction: Double(item.totalSize) / maxSize)
-                        Text(Format.bytes(item.totalSize))
+                        Text(item.sizeKnown ? Format.bytes(item.totalSize) : "…")
                             .monospacedDigit()
                             .frame(minWidth: 64, alignment: .trailing)
                     }

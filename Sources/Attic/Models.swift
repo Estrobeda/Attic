@@ -40,7 +40,7 @@ struct ItemFile: Hashable, Identifiable {
     var id: String { url.path }
     let label: String
     let url: URL
-    let size: Int64
+    var size: Int64
     /// The app or tool itself. Everything else is settings, caches and data.
     let isCore: Bool
 
@@ -116,6 +116,8 @@ struct Item: Identifiable, Hashable {
     // Leftovers only
     var confidence: LeftoverConfidence?
     var owner: String = ""
+    /// False until the background pass has measured the files on disk.
+    var sizeKnown = false
 
     var coreFiles: [ItemFile] { files.filter(\.isCore) }
     var dataFiles: [ItemFile] { files.filter { !$0.isCore } }
@@ -167,6 +169,11 @@ enum Format {
             let years = Double(days) / 365
             return years < 1.5 ? "1 year ago" : "\(Int(years.rounded())) years ago"
         }
+    }
+
+    /// 90 → "3 months", 365 → "1 year".
+    static func period(_ days: Int) -> String {
+        days >= 365 ? "1 year" : "\(days / 30) months"
     }
 
     static func date(_ date: Date?) -> String {

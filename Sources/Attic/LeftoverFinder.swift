@@ -78,7 +78,7 @@ struct LeftoverFinder {
             name: url.lastPathComponent,
             source: kind,
             summary: reason,
-            files: [ItemFile(label: kind, url: url, size: FileInfo.diskSize(url), isCore: true)],
+            files: [ItemFile(label: kind, url: url, size: 0, isCore: true)],
             lastUsed: FileInfo.modifiedDate(url),
             lastUsedNote: "Last modified date of the folder or file.",
             confidence: confidence,

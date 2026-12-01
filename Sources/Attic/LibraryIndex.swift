@@ -61,7 +61,7 @@ struct LibraryIndex {
             if let id, e.key == id || e.key.hasPrefix(id + ".") { match = true }
             if !e.idOnly, lname.count >= 3, e.key == lname { match = true }
             guard match else { return nil }
-            return ItemFile(label: e.label, url: e.url, size: FileInfo.diskSize(e.url), isCore: false)
+            return ItemFile(label: e.label, url: e.url, size: 0, isCore: false)
         }
     }
 }

@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 /// Right-hand panel: details and every file that belongs to the selected item.
 struct InspectorView: View {
@@ -6,22 +7,37 @@ struct InspectorView: View {
     let threshold: Int
     let onRemove: ([Item]) -> Void
     let onReveal: (Item) -> Void
+    let onClose: () -> Void
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    Spacer()
+                    Button(action: onClose) {
+                        Image(systemName: "xmark")
+                            .font(.caption.weight(.semibold))
+                            .frame(width: 22, height: 22)
+                            .background(Circle().fill(Color.primary.opacity(0.08)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Close (Esc)")
+                    .accessibilityLabel("Close details")
+                }
+                .padding(.bottom, -10)
                 if items.count == 1, let item = items.first {
                     detail(item)
+                    if let url = item.mainURL, url.pathExtension == "app" {
+                        SecuritySection(appURL: url, bundleID: item.bundleID)
+                            .id(item.id)
+                    }
                 } else if items.count > 1 {
                     multiple
-                } else {
-                    howItWorks
                 }
             }
             .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background(Color(nsColor: .windowBackgroundColor))
     }
 
     // MARK: One item
@@ -155,21 +171,96 @@ struct InspectorView: View {
             .tint(.red)
             .disabled(!items.contains(where: \.canRemove))
     }
+}
 
-    // MARK: Nothing selected
+/// "What it's allowed to do": signature, sandbox, entitlements and granted permissions.
+struct SecuritySection: View {
+    let appURL: URL
+    let bundleID: String?
 
-    @ViewBuilder
-    private var howItWorks: some View {
-        Text("HOW IT WORKS").font(.caption2.weight(.semibold)).foregroundColor(.secondary)
-        VStack(alignment: .leading, spacing: 8) {
-            Text("1. Sort by **size** or **last used**, or click **Unused** to see what you don't touch.")
-            Text("2. Click a row to see every file that belongs to it, including settings and caches in your Library.")
-            Text("3. Uninstall one item, or select several (⌘-click) and remove them together. Apps and folders go to the Trash, so you can undo.")
-            Text("4. Open **Leftovers** to find folders from apps and tools you already removed.")
+    @State private var report: SecurityReport?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("SECURITY AND PERMISSIONS").font(.caption2.weight(.semibold)).foregroundColor(.secondary)
+            if let r = report {
+                Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 6) {
+                    row("Signed by", r.signedBy, ok: r.isSigned)
+                    row("Gatekeeper", r.gatekeeper ?? "Checking…", ok: r.gatekeeper.map { !$0.hasPrefix("Rejected") })
+                    row("Sandbox", r.sandboxed ? "Yes, limited to what's listed below" : "No, can reach anything your account can",
+                        ok: r.sandboxed)
+                    row("Hardened runtime", r.hardenedRuntime ? "On" : "Off", ok: r.hardenedRuntime)
+                }
+                .font(.callout)
+
+                if !r.weakened.isEmpty {
+                    group("Protections switched off", r.weakened.map { ($0, Color.orange, "exclamationmark.triangle.fill") })
+                }
+                if r.sandboxed {
+                    group("Allowed by its sandbox", r.allowed.isEmpty
+                          ? [("Nothing beyond its own container", Color.secondary, "circle")]
+                          : r.allowed.map { ($0, Color.secondary, "checkmark") })
+                }
+                if !r.canAskFor.isEmpty {
+                    group("Can ask you for", r.canAskFor.map { ($0, Color.secondary, "questionmark.circle") })
+                }
+                if let granted = r.granted {
+                    group("You've allowed in Privacy & Security", granted.isEmpty
+                          ? [("Nothing", Color.secondary, "circle")]
+                          : granted.map { ($0.name + ($0.allowed ? "" : " (denied)"),
+                                           $0.allowed ? Color.green : Color.secondary,
+                                           $0.allowed ? "checkmark.circle.fill" : "xmark.circle") })
+                } else {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("To show what you've allowed this app in Privacy & Security, Attic needs Full Disk Access.")
+                            .font(.caption).foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button("Open Full Disk Access settings") {
+                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
+                                NSWorkspace.shared.open(url)
+                            }
+                        }
+                        .controlSize(.small)
+                    }
+                }
+            } else {
+                ProgressView().controlSize(.small)
+            }
         }
-        .font(.callout)
-        .foregroundColor(.secondary)
-        .fixedSize(horizontal: false, vertical: true)
-        NoteBox(text: "Last-used dates come from macOS's own app usage records for apps, and from zsh history and file access times for command-line tools.")
+        .task {
+            let url = appURL, id = bundleID
+            var r = await Task.detached { SecurityInspector.report(for: url, bundleID: id) }.value
+            report = r
+            r.gatekeeper = await Task.detached { SecurityInspector.gatekeeper(for: url) }.value
+            report = r
+        }
+    }
+
+    private func row(_ label: String, _ value: String, ok: Bool?) -> some View {
+        GridRow(alignment: .firstTextBaseline) {
+            Text(label).foregroundColor(.secondary)
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                if let ok {
+                    Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                        .foregroundColor(ok ? .green : .orange)
+                        .font(.caption)
+                }
+                Text(value).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func group(_ title: String, _ lines: [(String, Color, String)]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.callout.weight(.medium))
+            ForEach(lines.indices, id: \.self) { i in
+                Label {
+                    Text(lines[i].0).fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: lines[i].2).foregroundColor(lines[i].1)
+                }
+                .font(.callout)
+            }
+        }
     }
 }

@@ -1,12 +1,20 @@
 import SwiftUI
 
 enum UsageFilter: String, CaseIterable, Identifiable {
-    case all = "All", unused = "Unused", never = "Never used"
+    case all = "All", unused = "Unused", never = "Never opened"
     var id: String { rawValue }
+
+    var dotColor: Color {
+        switch self {
+        case .all: return .gray
+        case .unused: return .red
+        case .never: return .purple
+        }
+    }
 }
 
 enum LeftoverFilter: String, CaseIterable, Identifiable {
-    case all = "All", safe = "Safe", ownerRemoved = "Owner removed", checkFirst = "Check first"
+    case all = "All", safe = "Safe to remove", ownerRemoved = "Owner removed", checkFirst = "Check first"
     var id: String { rawValue }
 
     var confidence: LeftoverConfidence? {
@@ -17,12 +25,15 @@ enum LeftoverFilter: String, CaseIterable, Identifiable {
         case .checkFirst: return .checkFirst
         }
     }
+
+    var dotColor: Color { confidence?.color ?? .gray }
 }
 
+/// Layout: sidebar (lists and filters) | table. The details panel slides in only while something is selected.
 struct ContentView: View {
     @EnvironmentObject private var model: CleanupModel
 
-    @State private var section: LibrarySection? = .apps
+    @State private var section: LibrarySection = .apps
     @State private var usageFilter: UsageFilter = .all
     @State private var leftoverFilter: LeftoverFilter = .all
     @AppStorage("unusedAfterDays") private var threshold = 180
@@ -31,10 +42,8 @@ struct ContentView: View {
     @State private var sortOrder = [KeyPathComparator(\Item.totalSize, order: .reverse)]
     @State private var removalRequest: RemovalRequest?
 
-    private var current: LibrarySection { section ?? .apps }
-
     private var sectionItems: [Item] {
-        model.items.filter { $0.kind == current.kind }
+        model.items.filter { $0.kind == section.kind }
     }
 
     private var visibleItems: [Item] {
@@ -45,7 +54,7 @@ struct ContentView: View {
                     .localizedCaseInsensitiveContains(search)
             }
         }
-        if current == .leftovers {
+        if section == .leftovers {
             if let c = leftoverFilter.confidence { list = list.filter { $0.confidence == c } }
         } else {
             switch usageFilter {
@@ -61,49 +70,54 @@ struct ContentView: View {
         model.items.filter { selection.contains($0.id) }
     }
 
+    private var inspectorShown: Binding<Bool> {
+        Binding(get: { !selection.isEmpty }, set: { if !$0 { selection.removeAll() } })
+    }
+
     var body: some View {
         NavigationSplitView {
-            SidebarView(selection: $section, threshold: threshold)
-                .navigationSplitViewColumnWidth(min: 210, ideal: 230, max: 280)
-        } content: {
+            SidebarView(section: $section, usageFilter: $usageFilter, leftoverFilter: $leftoverFilter,
+                        threshold: $threshold)
+                .navigationSplitViewColumnWidth(min: 230, ideal: 250, max: 300)
+        } detail: {
+            let items = visibleItems
             VStack(spacing: 0) {
-                SummaryHeader(
-                    section: current,
-                    items: sectionItems,
+                SummaryStrip(section: section, items: sectionItems, threshold: threshold,
+                             onSelectCandidates: selectCandidates)
+                ItemTable(
+                    items: items,
+                    section: section,
                     threshold: threshold,
-                    showUnusedButton: current != .leftovers && usageFilter != .unused,
-                    onShowUnused: { usageFilter = .unused },
-                    onSelectCandidates: selectCandidates
+                    selection: $selection,
+                    sortOrder: $sortOrder,
+                    onRemove: requestRemoval,
+                    onReveal: { ids in model.items.filter { ids.contains($0.id) }.forEach { model.reveal($0) } }
                 )
-                Divider()
-                if model.isScanning && model.items.isEmpty {
-                    scanningView
-                } else {
-                    ItemTable(
-                        items: visibleItems,
-                        section: current,
-                        threshold: threshold,
-                        selection: $selection,
-                        sortOrder: $sortOrder,
-                        onRemove: requestRemoval,
-                        onReveal: { ids in model.items.filter { ids.contains($0.id) }.forEach(model.reveal) }
-                    )
-                }
-                if !selectedItems.isEmpty {
-                    Divider()
-                    SelectionBar(items: selectedItems, section: current,
-                                 onDeselect: { selection.removeAll() },
-                                 onRemove: { requestRemoval(selectedItems) })
+                StatusBar(selected: selectedItems, section: section,
+                          onRemove: { requestRemoval(selectedItems) })
+            }
+            .navigationTitle(section.title)
+            .navigationSubtitle(subtitle(items))
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        selection.removeAll()
+                        model.scan()
+                    } label: {
+                        Label("Rescan", systemImage: "arrow.clockwise")
+                    }
+                    .disabled(model.isScanning)
+                    .help("Scan again (⌘R)")
                 }
             }
-            .navigationTitle(current.title)
-            .navigationSplitViewColumnWidth(min: 560, ideal: 720)
-            .toolbar { toolbarContent }
             .searchable(text: $search, placement: .toolbar, prompt: "Search")
-        } detail: {
-            InspectorView(items: selectedItems, threshold: threshold, onRemove: requestRemoval,
-                          onReveal: model.reveal)
-                .navigationSplitViewColumnWidth(min: 270, ideal: 310, max: 420)
+            .inspector(isPresented: inspectorShown) {
+                InspectorView(items: selectedItems, threshold: threshold,
+                              onRemove: requestRemoval,
+                              onReveal: { model.reveal($0) },
+                              onClose: { selection.removeAll() })
+                    .inspectorColumnWidth(min: 280, ideal: 320, max: 420)
+            }
         }
         .sheet(item: $removalRequest) { request in
             RemoveSheet(request: request, onFinished: { removedIDs in
@@ -114,66 +128,31 @@ struct ContentView: View {
         .overlay(alignment: .bottom) { ToastView() }
         .onChange(of: section) {
             selection.removeAll()
-            usageFilter = .all
-            leftoverFilter = .all
             search = ""
         }
+        .onExitCommand { selection.removeAll() }
         .task {
             if model.items.isEmpty && !model.isScanning { model.scan() }
         }
     }
 
-    @ToolbarContentBuilder
-    private var toolbarContent: some ToolbarContent {
-        ToolbarItem(placement: .automatic) {
-            if current == .leftovers {
-                Picker("Filter", selection: $leftoverFilter) {
-                    ForEach(LeftoverFilter.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .help("Safe: caches and logs. Owner removed: the app or tool is gone. Check first: uncertain match.")
-            } else {
-                Picker("Filter", selection: $usageFilter) {
-                    ForEach(UsageFilter.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
+    private func subtitle(_ items: [Item]) -> String {
+        let filter: String
+        if section == .leftovers {
+            filter = leftoverFilter == .all ? "All" : leftoverFilter.rawValue
+        } else {
+            switch usageFilter {
+            case .all: filter = "All"
+            case .unused: filter = "Unused for \(Format.period(threshold))+"
+            case .never: filter = "Never opened"
             }
         }
-        ToolbarItem(placement: .automatic) {
-            if current != .leftovers {
-                Picker("Count as unused after", selection: $threshold) {
-                    Text("Unused: 3+ months").tag(90)
-                    Text("Unused: 6+ months").tag(180)
-                    Text("Unused: 1+ year").tag(365)
-                }
-                .pickerStyle(.menu)
-                .fixedSize()
-            }
-        }
-        ToolbarItem(placement: .automatic) {
-            Button {
-                selection.removeAll()
-                model.scan()
-            } label: {
-                Label("Rescan", systemImage: "arrow.clockwise")
-            }
-            .disabled(model.isScanning)
-            .help("Scan again (⌘R)")
-        }
-    }
-
-    private var scanningView: some View {
-        VStack(spacing: 12) {
-            ProgressView()
-            Text(model.scanStatus).foregroundColor(.secondary)
-            Text("Measuring sizes can take a minute the first time.")
-                .font(.caption).foregroundColor(.secondary)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        let size = items.reduce(0) { $0 + $1.totalSize }
+        return "\(filter) · \(items.count) · \(Format.bytes(size))"
     }
 
     private func selectCandidates() {
-        if current == .leftovers {
+        if section == .leftovers {
             leftoverFilter = .safe
             selection = Set(sectionItems.filter { $0.confidence == .safe }.map(\.id))
         } else {
@@ -190,33 +169,135 @@ struct ContentView: View {
 
 // MARK: - Sidebar
 
+/// Plain buttons rather than a selectable List, so it always draws the same on every macOS version.
 struct SidebarView: View {
     @EnvironmentObject private var model: CleanupModel
-    @Binding var selection: LibrarySection?
-    let threshold: Int
+    @Binding var section: LibrarySection
+    @Binding var usageFilter: UsageFilter
+    @Binding var leftoverFilter: LeftoverFilter
+    @Binding var threshold: Int
 
     var body: some View {
-        List(selection: $selection) {
-            Section("Library") {
-                ForEach(LibrarySection.allCases) { s in
-                    HStack {
-                        Label(s.title, systemImage: s.symbol)
-                        Spacer()
-                        Text(Format.bytes(size(of: s)))
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                            .monospacedDigit()
+        VStack(alignment: .leading, spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    header("Library")
+                    ForEach(LibrarySection.allCases) { s in
+                        SidebarRow(title: s.title, trailing: Format.bytes(size(of: s)),
+                                   isSelected: section == s, prominent: true) {
+                            Image(systemName: s.symbol)
+                                .foregroundColor(section == s ? .white : .accentColor)
+                                .frame(width: 18)
+                        } action: {
+                            section = s
+                        }
                     }
-                    .tag(s)
+
+                    header("Show").padding(.top, 14)
+                    if section == .leftovers {
+                        ForEach(LeftoverFilter.allCases) { f in
+                            filterRow(f.rawValue, color: f.dotColor, count: count(leftover: f),
+                                      isSelected: leftoverFilter == f) { leftoverFilter = f }
+                        }
+                    } else {
+                        ForEach(UsageFilter.allCases) { f in
+                            filterRow(f.rawValue, color: f.dotColor, count: count(usage: f),
+                                      isSelected: usageFilter == f) { usageFilter = f }
+                        }
+                        HStack(spacing: 6) {
+                            Text("Unused after")
+                                .font(.callout)
+                                .foregroundColor(.secondary)
+                            Picker("Unused after", selection: $threshold) {
+                                Text("3 months").tag(90)
+                                Text("6 months").tag(180)
+                                Text("1 year").tag(365)
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.menu)
+                            .fixedSize()
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.top, 8)
+                    }
                 }
+                .padding(.horizontal, 10)
+                .padding(.top, 8)
             }
+            DiskCard().padding(12)
         }
-        .listStyle(.sidebar)
-        .safeAreaInset(edge: .bottom) { DiskCard().padding(12) }
     }
 
-    private func size(of section: LibrarySection) -> Int64 {
-        model.items.filter { $0.kind == section.kind }.reduce(0) { $0 + $1.totalSize }
+    private func header(_ text: String) -> some View {
+        Text(text)
+            .font(.caption.weight(.semibold))
+            .foregroundColor(.secondary)
+            .padding(.horizontal, 10)
+            .padding(.bottom, 4)
+    }
+
+    private func filterRow(_ title: String, color: Color, count: Int, isSelected: Bool,
+                           action: @escaping () -> Void) -> some View {
+        SidebarRow(title: title, trailing: "\(count)", isSelected: isSelected, prominent: false) {
+            Circle().fill(color).frame(width: 8, height: 8).frame(width: 18)
+        } action: {
+            action()
+        }
+    }
+
+    private func items(_ s: LibrarySection) -> [Item] { model.items.filter { $0.kind == s.kind } }
+
+    private func size(of s: LibrarySection) -> Int64 {
+        items(s).reduce(0) { $0 + $1.totalSize }
+    }
+
+    private func count(usage f: UsageFilter) -> Int {
+        let list = items(section)
+        switch f {
+        case .all: return list.count
+        case .unused: return list.filter { $0.isCandidate(threshold: threshold) }.count
+        case .never: return list.filter { $0.lastUsed == nil }.count
+        }
+    }
+
+    private func count(leftover f: LeftoverFilter) -> Int {
+        let list = items(.leftovers)
+        guard let c = f.confidence else { return list.count }
+        return list.filter { $0.confidence == c }.count
+    }
+}
+
+struct SidebarRow<Icon: View>: View {
+    let title: String
+    let trailing: String
+    let isSelected: Bool
+    let prominent: Bool
+    @ViewBuilder let icon: () -> Icon
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                icon()
+                Text(title)
+                    .fontWeight(isSelected && !prominent ? .semibold : .regular)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Text(trailing)
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundColor(isSelected && prominent ? .white.opacity(0.9) : .secondary)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .foregroundColor(isSelected && prominent ? .white : .primary)
+            .background(
+                RoundedRectangle(cornerRadius: 7)
+                    .fill(isSelected ? (prominent ? Color.accentColor : Color.primary.opacity(0.1)) : Color.clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -250,30 +331,24 @@ struct DiskCard: View {
                 }
                 .frame(height: 8)
             }
-            VStack(alignment: .leading, spacing: 3) {
-                legend(.accentColor, "Apps \(Format.bytes(apps))")
-                legend(.green, "CLI tools \(Format.bytes(cli))")
-                legend(.orange, "Leftovers \(Format.bytes(left))")
-                legend(.secondary.opacity(0.5), "Everything else")
-            }
-            HStack {
-                if model.isScanning {
-                    ProgressView().controlSize(.small)
-                    Text(model.scanStatus).lineLimit(1)
-                } else if let last = model.lastScan {
-                    Text("Scanned \(last.formatted(date: .omitted, time: .shortened))")
+            Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 3) {
+                GridRow {
+                    legend(.accentColor, "Apps")
+                    legend(.green, "Tools")
                 }
-                Spacer()
-                Button("Rescan") { model.scan() }
-                    .buttonStyle(.link)
-                    .disabled(model.isScanning)
+                GridRow {
+                    legend(.orange, "Leftovers")
+                    legend(.secondary.opacity(0.5), "Other")
+                }
             }
-            .font(.caption2)
-            .foregroundColor(.secondary)
+            if let last = model.lastScan, !model.isScanning {
+                Text("Scanned \(last.formatted(date: .omitted, time: .shortened))")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+            }
         }
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.secondary.opacity(0.2)))
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.05)))
     }
 
     private func size(_ kind: ItemKind) -> Int64 {
@@ -290,22 +365,22 @@ struct DiskCard: View {
     }
 }
 
-// MARK: - Summary header
+// MARK: - Summary strip
 
-struct SummaryHeader: View {
+struct SummaryStrip: View {
     let section: LibrarySection
     let items: [Item]
     let threshold: Int
-    let showUnusedButton: Bool
-    let onShowUnused: () -> Void
     let onSelectCandidates: () -> Void
 
     var body: some View {
-        let candidates = items.filter { $0.isCandidate(threshold: threshold) && $0.canRemove }
-        let size = candidates.reduce(0) { $0 + $1.totalSize }
-        HStack(alignment: .center, spacing: 18) {
+        let candidates = items.filter {
+            section == .leftovers ? $0.confidence == .safe : ($0.isCandidate(threshold: threshold) && $0.canRemove)
+        }
+        let size = (section == .leftovers ? items : candidates).reduce(0) { $0 + $1.totalSize }
+        HStack(alignment: .center, spacing: 16) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(Format.bytes(size)).font(.system(size: 24, weight: .bold)).monospacedDigit()
+                Text(Format.bytes(size)).font(.system(size: 22, weight: .bold)).monospacedDigit()
                 Text(section == .leftovers ? "in leftovers" : "could be freed").foregroundColor(.secondary)
             }
             Text(explanation(candidates: candidates.count))
@@ -313,56 +388,75 @@ struct SummaryHeader: View {
                 .foregroundColor(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
-            if showUnusedButton {
-                Button("Show unused", action: onShowUnused)
-            }
-            Button(section == .leftovers ? "Select all safe" : "Select all unused", action: onSelectCandidates)
+            Button(section == .leftovers ? "Select all \(candidates.count) safe" : "Select all \(candidates.count)",
+                   action: onSelectCandidates)
                 .buttonStyle(.borderedProminent)
                 .disabled(candidates.isEmpty)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.05)))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
     }
 
     private func explanation(candidates: Int) -> String {
-        let period = threshold >= 365 ? "a year" : "\(threshold / 30) months"
+        let period = Format.period(threshold)
         switch section {
         case .apps:
-            return "\(candidates) of \(items.count) apps haven't been opened in \(period) or were never opened. "
+            return "\(candidates) of \(items.count) apps haven't been opened in \(period). "
                 + "Sizes include each app's settings, caches and data."
         case .cli:
-            return "\(candidates) of \(items.count) tools from Homebrew, npm, pipx, Cargo and elsewhere have no "
-                + "recorded use in \(period), based on shell history and file access times."
+            return "\(candidates) of \(items.count) tools have no recorded use in \(period), "
+                + "based on shell history and file access times."
         case .leftovers:
-            return "\(items.count) folders and files belong to apps or tools that are no longer installed, "
-                + "or are caches that rebuild themselves."
+            return "\(items.count) folders and files belong to apps or tools that are no longer installed. "
+                + "\(candidates) are caches or logs that are safe to remove."
         }
     }
 }
 
-// MARK: - Selection bar
+// MARK: - Status bar
 
-struct SelectionBar: View {
-    let items: [Item]
+struct StatusBar: View {
+    @EnvironmentObject private var model: CleanupModel
+    let selected: [Item]
     let section: LibrarySection
-    let onDeselect: () -> Void
     let onRemove: () -> Void
 
     var body: some View {
         HStack(spacing: 10) {
-            Text("\(items.count) selected").bold()
-            Text(Format.bytes(items.reduce(0) { $0 + $1.totalSize }))
-                .foregroundColor(.secondary).monospacedDigit()
+            switch model.phase {
+            case .idle:
+                EmptyView()
+            case .discovering(let text):
+                ProgressView().controlSize(.small)
+                Text(text)
+            case let .measuring(done, total):
+                ProgressView(value: Double(done), total: Double(max(total, 1)))
+                    .frame(width: 120)
+                Text("Measuring sizes · \(done) of \(total)").monospacedDigit()
+            }
             Spacer()
-            Button("Deselect", action: onDeselect)
-            Button(section == .leftovers ? "Move to Trash…" : "Uninstall…", role: .destructive, action: onRemove)
-                .buttonStyle(.borderedProminent)
-                .tint(.red)
-                .disabled(!items.contains(where: \.canRemove))
+            if selected.isEmpty {
+                Text("Click a row to see its files. ⌘-click to select several.")
+            } else {
+                Text("\(selected.count) selected · \(Format.bytes(selected.reduce(0) { $0 + $1.totalSize }))")
+                    .monospacedDigit()
+                if selected.count > 1 {
+                    Button(section == .leftovers ? "Move to Trash…" : "Uninstall…", role: .destructive, action: onRemove)
+                        .buttonStyle(.borderedProminent)
+                        .tint(.red)
+                        .controlSize(.small)
+                        .disabled(!selected.contains(where: \.canRemove))
+                }
+            }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(.bar)
+        .font(.caption)
+        .foregroundColor(.secondary)
+        .padding(.horizontal, 14)
+        .frame(height: 32)
+        .overlay(alignment: .top) { Divider() }
     }
 }
 
@@ -384,7 +478,7 @@ struct ToastView: View {
             .padding(.vertical, 10)
             .background(RoundedRectangle(cornerRadius: 10).fill(.regularMaterial))
             .shadow(radius: 8, y: 2)
-            .padding(.bottom, 24)
+            .padding(.bottom, 44)
             .transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }
