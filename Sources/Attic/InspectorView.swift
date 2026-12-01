@@ -42,6 +42,23 @@ struct InspectorView: View {
             .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
             }
+            // Actions in a fixed bar under the scroll view, always visible and clickable.
+            if !items.isEmpty {
+                Divider()
+                HStack {
+                    Button(items.allSatisfy { $0.kind == .leftover } ? "Move to Trash…" : "Uninstall…",
+                           role: .destructive) { onRemove(items) }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.red)
+                        .disabled(!items.contains(where: \.canRemove))
+                    if items.count == 1, let item = items.first {
+                        Button("Show in Finder") { onReveal(item) }
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 10)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
@@ -96,14 +113,6 @@ struct InspectorView: View {
         }
 
         NoteBox(text: item.lastUsedNote)
-
-        HStack {
-            Button(item.kind == .leftover ? "Move to Trash…" : "Uninstall…", role: .destructive) { onRemove([item]) }
-                .buttonStyle(.borderedProminent)
-                .tint(.red)
-                .disabled(!item.canRemove)
-            Button("Show in Finder") { onReveal(item) }
-        }
     }
 
     private struct Fact: Identifiable {
@@ -172,10 +181,6 @@ struct InspectorView: View {
             .font(.callout)
         }
         if items.count > 12 { Text("and \(items.count - 12) more").foregroundColor(.secondary) }
-        Button("Uninstall…", role: .destructive) { onRemove(items) }
-            .buttonStyle(.borderedProminent)
-            .tint(.red)
-            .disabled(!items.contains(where: \.canRemove))
     }
 }
 
