@@ -6,7 +6,7 @@ import AppKit
 /// What an app is allowed to do, read from its code signature, its Info.plist and macOS's
 /// privacy database (TCC). Read-only.
 struct SecurityReport {
-    /// One switch in System Settings › Privacy & Security.
+    /// One switch in System Settings > Privacy & Security.
     struct Permission: Hashable {
         /// The category as System Settings names it, e.g. "Camera" or "Files & Folders".
         let category: String
@@ -243,7 +243,7 @@ enum SecurityInspector {
         ("NSMotionUsageDescription", "Motion sensors"),
     ]
 
-    /// TCC service → how System Settings › Privacy & Security shows it.
+    /// TCC service → how System Settings > Privacy & Security shows it.
     static let categories: [String: (category: String, detail: String?, pane: String)] = [
         "kTCCServiceCamera": ("Camera", nil, "Privacy_Camera"),
         "kTCCServiceMicrophone": ("Microphone", nil, "Privacy_Microphone"),
