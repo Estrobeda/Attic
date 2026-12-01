@@ -57,14 +57,16 @@ struct Chip: View {
 }
 
 struct StatusChip: View {
-    @EnvironmentObject private var model: CleanupModel
     let item: Item
     let threshold: Int
+    /// Passed in rather than read from the environment: table cells and the inspector
+    /// don't reliably inherit environment objects, and a missing one crashes the app.
+    var isRunning = false
 
     var body: some View {
         if let c = item.confidence {
             Chip(text: c.rawValue, color: c.color)
-        } else if let s = item.status(threshold: threshold, isRunning: model.isRunning(item)) {
+        } else if let s = item.status(threshold: threshold, isRunning: isRunning) {
             Chip(text: s.rawValue, color: s.color)
         }
     }

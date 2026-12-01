@@ -41,6 +41,8 @@ struct ContentView: View {
     @State private var selection = Set<Item.ID>()
     @State private var sortOrder = [KeyPathComparator(\Item.totalSize, order: .reverse)]
     @State private var removalRequest: RemovalRequest?
+    /// Whether the details panel is open. It only appears while something is selected.
+    @AppStorage("detailsOpen") private var detailsOpen = true
 
     private var sectionItems: [Item] {
         model.items.filter { $0.kind == section.kind }
@@ -71,7 +73,7 @@ struct ContentView: View {
     }
 
     private var inspectorShown: Binding<Bool> {
-        Binding(get: { !selection.isEmpty }, set: { if !$0 { selection.removeAll() } })
+        Binding(get: { detailsOpen && !selection.isEmpty }, set: { if !$0 { detailsOpen = false } })
     }
 
     var body: some View {
@@ -110,13 +112,23 @@ struct ContentView: View {
                     .disabled(model.isScanning)
                     .help("Scan again (⌘R)")
                 }
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        withAnimation { detailsOpen.toggle() }
+                    } label: {
+                        Label(detailsOpen ? "Hide details" : "Show details", systemImage: "sidebar.right")
+                    }
+                    .keyboardShortcut("i", modifiers: [.command, .option])
+                    .help(detailsOpen ? "Hide the details panel (⌥⌘I)" : "Show the details panel (⌥⌘I)")
+                }
             }
             .searchable(text: $search, placement: .toolbar, prompt: "Search")
             .inspector(isPresented: inspectorShown) {
                 InspectorView(items: selectedItems, threshold: threshold,
                               onRemove: requestRemoval,
                               onReveal: { model.reveal($0) },
-                              onClose: { selection.removeAll() })
+                              onClose: { withAnimation { detailsOpen = false } },
+                              isRunning: { model.isRunning($0) })
                     .inspectorColumnWidth(min: 280, ideal: 320, max: 420)
             }
         }

@@ -8,10 +8,11 @@ struct InspectorView: View {
     let onRemove: ([Item]) -> Void
     let onReveal: (Item) -> Void
     let onClose: () -> Void
+    var isRunning: (Item) -> Bool = { _ in false }
 
     var body: some View {
         VStack(spacing: 0) {
-            // Header outside the scroll view, so the hide button is always in the same place.
+            // Header outside the scroll view, so the hide button always sits in the same place.
             HStack {
                 Text(items.count > 1 ? "\(items.count) selected" : "Details")
                     .font(.headline)
@@ -21,7 +22,7 @@ struct InspectorView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .help("Hide details (Esc)")
+                .help("Hide details (⌥⌘I)")
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 10)
@@ -43,14 +44,6 @@ struct InspectorView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .toolbar {
-            ToolbarItem(placement: .automatic) {
-                Button(action: onClose) {
-                    Label("Hide details", systemImage: "sidebar.trailing")
-                }
-                .help("Hide details (Esc)")
-            }
-        }
     }
 
     // MARK: One item
@@ -63,7 +56,7 @@ struct InspectorView: View {
                 Text(item.name).font(.title3.weight(.semibold)).textSelection(.enabled)
                 HStack(spacing: 6) {
                     Text("\(Format.bytes(item.totalSize)) total").foregroundColor(.secondary).monospacedDigit()
-                    StatusChip(item: item, threshold: threshold)
+                    StatusChip(item: item, threshold: threshold, isRunning: isRunning(item))
                 }
                 .font(.caption)
             }

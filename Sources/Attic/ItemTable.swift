@@ -44,7 +44,7 @@ struct ItemTable: View {
                 .width(min: 140, ideal: 160)
 
                 TableColumn("Status") { item in
-                    StatusChip(item: item, threshold: threshold)
+                    StatusChip(item: item, threshold: threshold, isRunning: model.isRunning(item))
                 }
                 .width(min: 100, ideal: 120)
             }
