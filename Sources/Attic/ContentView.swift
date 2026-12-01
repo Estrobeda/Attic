@@ -217,7 +217,8 @@ struct SidebarView: View {
                             filterRow(f.rawValue, color: f.dotColor, items: filtered(usage: f),
                                       isSelected: usageFilter == f) { usageFilter = f }
                         }
-                        HStack(spacing: 6) {
+                        // Segmented, full width: the pop-up menu got squeezed to a single digit.
+                        VStack(alignment: .leading, spacing: 6) {
                             Text("Unused after")
                                 .font(.callout)
                                 .foregroundColor(.secondary)
@@ -227,11 +228,11 @@ struct SidebarView: View {
                                 Text("1 year").tag(365)
                             }
                             .labelsHidden()
-                            .pickerStyle(.menu)
-                            .fixedSize()
+                            .pickerStyle(.segmented)
+                            .frame(maxWidth: .infinity)
                         }
                         .padding(.horizontal, 10)
-                        .padding(.top, 8)
+                        .padding(.top, 10)
                     }
                 }
                 .padding(.horizontal, 10)
