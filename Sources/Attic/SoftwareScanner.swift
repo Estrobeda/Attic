@@ -100,6 +100,7 @@ struct SoftwareScanner {
         var files = [ItemFile(label: "App", url: url, size: 0, isCore: true)]
         files += index.files(bundleID: bundleID, name: name)
 
+        let usage = Self.appUsage(spotlight: FileInfo.spotlightLastUsed(url), files: files)
         return Item(
             id: "app:" + url.path,
             kind: .app,
@@ -108,8 +109,8 @@ struct SoftwareScanner {
             version: version,
             bundleID: bundleID,
             files: files,
-            lastUsed: FileInfo.spotlightLastUsed(url),
-            lastUsedNote: "Last opened comes from macOS's own app usage records (Spotlight).",
+            lastUsed: usage.date,
+            lastUsedNote: usage.note,
             protectedReason: protectedReason
         )
     }
@@ -150,6 +151,32 @@ struct SoftwareScanner {
             if regexes.contains(where: { $0.firstMatch(in: id, range: range) != nil }) { urls.append(file) }
         }
         return urls
+    }
+
+    /// When an app was last used, from two sources. Spotlight's "last opened" date is wiped when an
+    /// app updates, and misses apps that start at login, stay open or run as an extension. An app's
+    /// own settings and data change when it runs, so their latest change is a second signal.
+    /// Caches, logs and login items are left out: updaters and helpers write those on their own.
+    static func appUsage(spotlight: Date?, files: [ItemFile]) -> (date: Date?, note: String) {
+        let ignored: Set<String> = ["Caches", "Logs", "Login item"]
+        let activity = FileInfo.latest(files.filter { !$0.isCore && !ignored.contains($0.label) }.map { file in
+            // A folder's own date only changes when something is added or removed directly in it,
+            // so also look one level down.
+            FileInfo.latest([FileInfo.modifiedDate(file.url)]
+                            + FileInfo.children(file.url).prefix(200).map { FileInfo.modifiedDate($0) })
+        })
+        switch (spotlight, activity) {
+        case let (s?, a?) where a > s:
+            return (a, "Last activity in its settings or data. macOS's own record (Spotlight) last saw it opened "
+                    + Format.date(s) + ".")
+        case (nil, let a?):
+            return (a, "Last activity in its settings or data. macOS has no record of it being opened, "
+                    + "which happens after an update, or when it starts at login or runs as an extension.")
+        case (let s?, _):
+            return (s, "Last opened, from macOS's own app usage records (Spotlight).")
+        default:
+            return (nil, "macOS has no record of it being opened, and its settings and data haven't changed.")
+        }
     }
 
     private func scanHomebrew() -> BrewResult {
@@ -251,6 +278,8 @@ struct SoftwareScanner {
                                 url: $0, size: 0, isCore: true) }
             files += index.files(bundleID: bundleID, name: displayName)
 
+            let usage = Self.appUsage(spotlight: FileInfo.latest(appURLs.map { FileInfo.spotlightLastUsed($0) }),
+                                      files: files)
             result.items.append(Item(
                 id: "cask:" + fullToken,
                 kind: .app,
@@ -260,8 +289,8 @@ struct SoftwareScanner {
                 bundleID: bundleID,
                 summary: c["desc"] as? String ?? "",
                 files: files,
-                lastUsed: FileInfo.latest(appURLs.map { FileInfo.spotlightLastUsed($0) }),
-                lastUsedNote: "Last opened comes from macOS's own app usage records (Spotlight).",
+                lastUsed: usage.date,
+                lastUsedNote: usage.note,
                 command: UninstallCommand(executable: brew, arguments: ["uninstall", "--cask"], name: fullToken)
             ))
         }

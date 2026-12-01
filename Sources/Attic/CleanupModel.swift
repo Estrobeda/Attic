@@ -85,8 +85,29 @@ final class CleanupModel: ObservableObject {
         }
     }
 
+    /// When Attic last saw each app running (bundle ID → date), kept between launches.
+    /// Covers what Spotlight misses, from the first time Attic runs onwards.
+    private var seenRunning: [String: Date] =
+        (UserDefaults.standard.dictionary(forKey: "seenRunning") as? [String: Date]) ?? [:]
+
     private func refreshRunning() {
         runningBundleIDs = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+        let now = Date()
+        for id in runningBundleIDs { seenRunning[id] = now }
+        UserDefaults.standard.set(seenRunning, forKey: "seenRunning")
+        // Keep "Last used" current for apps that just started or quit.
+        for i in items.indices where items[i].kind == .app {
+            if let id = items[i].bundleID, runningBundleIDs.contains(id) { items[i] = withSeenRunning(items[i]) }
+        }
+    }
+
+    private func withSeenRunning(_ item: Item) -> Item {
+        guard item.kind == .app, let id = item.bundleID, let seen = seenRunning[id],
+              seen > (item.lastUsed ?? .distantPast) else { return item }
+        var item = item
+        item.lastUsed = seen
+        item.lastUsedNote = "Attic last saw it running then."
+        return item
     }
 
     func isRunning(_ item: Item) -> Bool {
@@ -133,7 +154,7 @@ final class CleanupModel: ObservableObject {
         case .status(let text):
             phase = .discovering(text)
         case .add(let new):
-            items += new
+            items += new.map(withSeenRunning)
         case .remove(let ids):
             items.removeAll { ids.contains($0.id) }
         }
