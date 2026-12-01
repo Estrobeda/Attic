@@ -20,6 +20,16 @@ struct ItemTable: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             Table(items, selection: $selection, sortOrder: $sortOrder) {
+                // Checkbox per row. The "select all" box for the header is drawn over the table below.
+                TableColumn("") { item in
+                    // A ticked row is also a highlighted (blue) row, so its box is drawn in white.
+                    CheckBox(state: selection.contains(item.id) ? .on : .off, onHighlight: true) {
+                        if selection.contains(item.id) { selection.remove(item.id) } else { selection.insert(item.id) }
+                    }
+                    .help(selection.contains(item.id) ? "Deselect" : "Select")
+                }
+                .width(min: Self.checkColumnWidth, ideal: Self.checkColumnWidth, max: Self.checkColumnWidth)
+
                 TableColumn(nameTitle, value: \.name) { item in
                     NameCell(item: item)
                 }
@@ -48,6 +58,18 @@ struct ItemTable: View {
                 }
                 .width(min: 100, ideal: 120)
             }
+            // Header checkbox: selects or clears every row the list shows.
+            .overlay(alignment: .topLeading) {
+                let visible = Set(items.map(\.id))
+                let chosen = visible.intersection(selection).count
+                CheckBox(state: chosen == 0 ? .off : chosen == visible.count ? .on : .mixed) {
+                    selection = chosen == visible.count ? [] : visible
+                }
+                .help(chosen == visible.count ? "Deselect all" : "Select all \(visible.count)")
+                .accessibilityLabel(chosen == visible.count ? "Deselect all" : "Select all")
+                .padding(.leading, Self.headerCheckLeading)
+                .frame(height: Self.headerHeight)
+            }
             .contextMenu(forSelectionType: Item.ID.self) { ids in
                 let chosen = items.filter { ids.contains($0.id) }
                 Button("Show in Finder") { onReveal(ids) }
@@ -58,6 +80,33 @@ struct ItemTable: View {
                 onReveal(ids)
             }
         }
+    }
+}
+
+extension ItemTable {
+    static let checkColumnWidth: CGFloat = 22
+    /// Where the first column's content starts and how tall the header is, on macOS's inset table style.
+    static let headerCheckLeading: CGFloat = 16
+    static let headerHeight: CGFloat = 28
+}
+
+/// Square checkbox drawn like the system one, with an "all / some / none" state for the header.
+struct CheckBox: View {
+    enum State { case off, on, mixed }
+    let state: State
+    /// Drawn on a selected (accent-coloured) row: use white so the tick stays visible.
+    var onHighlight = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: state == .on ? "checkmark.square.fill" : state == .mixed ? "minus.square.fill" : "square")
+                .font(.system(size: 14))
+                .foregroundStyle(state == .off ? Color.secondary : onHighlight ? Color.white : Color.accentColor)
+                .frame(width: 18, height: 18)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 

@@ -97,8 +97,6 @@ struct ContentView: View {
                     onReveal: { ids in model.items.filter { ids.contains($0.id) }.forEach { model.reveal($0) } }
                 )
                 StatusBar(selected: selectedItems, section: section,
-                          visibleIDs: Set(items.map(\.id)),
-                          onSelect: { selection = $0 },
                           onRemove: { requestRemoval(selectedItems) })
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -460,9 +458,6 @@ struct StatusBar: View {
     @EnvironmentObject private var model: CleanupModel
     let selected: [Item]
     let section: LibrarySection
-    /// What the list shows right now (after search and filter), for "Select all".
-    let visibleIDs: Set<Item.ID>
-    let onSelect: (Set<Item.ID>) -> Void
     let onRemove: () -> Void
 
     var body: some View {
@@ -479,16 +474,8 @@ struct StatusBar: View {
                 Text("Measuring sizes · \(done) of \(total)").monospacedDigit()
             }
             Spacer()
-            // Select or clear everything the list shows (also ⌘A in the list).
-            if !visibleIDs.isEmpty {
-                let allSelected = visibleIDs.isSubset(of: Set(selected.map(\.id)))
-                Button(allSelected ? "Deselect all" : "Select all \(visibleIDs.count)") {
-                    onSelect(allSelected ? [] : visibleIDs)
-                }
-                .controlSize(.small)
-            }
             if selected.isEmpty {
-                Text("Click a row to see its files. ⌘-click to select several.")
+                Text("Click a row to see its files. Tick the boxes to select several.")
             } else {
                 Text("\(selected.count) selected  |  \(Format.bytes(selected.reduce(0) { $0 + $1.totalSize }))")
                     .monospacedDigit()
