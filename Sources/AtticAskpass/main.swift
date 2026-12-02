@@ -6,7 +6,6 @@ import AppKit
 MainActor.assumeIsolated {
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
-    app.activate(ignoringOtherApps: true)
 
     let alert = NSAlert()
     alert.messageText = "Administrator password needed"
@@ -17,6 +16,13 @@ MainActor.assumeIsolated {
     alert.addButton(withTitle: "OK")
     alert.addButton(withTitle: "Cancel")
     alert.window.initialFirstResponder = field
+
+    // This helper is a background process spawned by Attic, so macOS won't bring its window
+    // forward on its own. Activate after the window exists and keep it above other apps.
+    alert.window.level = .floating
+    alert.window.center()
+    alert.window.makeKeyAndOrderFront(nil)
+    app.activate(ignoringOtherApps: true)
 
     guard alert.runModal() == .alertFirstButtonReturn else { exit(1) }
     FileHandle.standardOutput.write(Data((field.stringValue + "\n").utf8))
