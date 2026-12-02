@@ -365,7 +365,8 @@ struct Remover {
         } catch {
             let escaped = url.path.replacingOccurrences(of: "\\", with: "\\\\")
                 .replacingOccurrences(of: "\"", with: "\\\"")
-            let script = "tell application \"Finder\" to delete (POSIX file \"\(escaped)\" as alias)"
+            // Activating Finder first brings its password dialog to the front instead of behind Attic.
+            let script = "tell application \"Finder\"\nactivate\ndelete (POSIX file \"\(escaped)\" as alias)\nend tell"
             let r = Shell.run("/usr/bin/osascript", ["-e", script])
             if r.ok && !FileInfo.exists(url) { return .success(nil) }
             return .failure(error)

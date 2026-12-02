@@ -1,0 +1,44 @@
+{
+    "configurations": [
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:Attic}",
+            "name": "Debug AtticAskpass",
+            "target": "AtticAskpass",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug AtticAskpass"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:Attic}",
+            "name": "Release AtticAskpass",
+            "target": "AtticAskpass",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release AtticAskpass"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:Attic}",
+            "name": "Debug Attic",
+            "target": "Attic",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug Attic"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:Attic}",
+            "name": "Release Attic",
+            "target": "Attic",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release Attic"
+        }
+    ]
+}
