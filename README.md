@@ -57,7 +57,12 @@ Nothing is removed without the confirmation sheet.
 Every push is built on GitHub (the **Build** action) and published as the **Latest build** release.
 Download `Attic.zip` from the repository's Releases page and unzip it.
 
-Attic is signed only for personal use (no Apple notarization), so macOS blocks it the first time with
+Downloaded builds are signed with Attic's own signing certificate (not an Apple one) and are not notarized.
+Because every build has the same identity, macOS keeps the permissions you give Attic (Full Disk Access and so on)
+when you update. Builds you make yourself with `./build-app.sh` are only ad-hoc signed, so each rebuild is a new app
+to macOS and its permissions have to be granted again. Don't swap between the two kinds without expecting that.
+
+Because it is not notarized, macOS blocks a download the first time with
 "could not verify Attic is free of malware". To allow it, either:
 
 - open **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to Attic, or
